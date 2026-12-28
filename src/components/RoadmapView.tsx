@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Headphones,
+  Music2,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -13,17 +15,20 @@ import {
   Volume2,
 } from 'lucide-react'
 import { ALL_LESSONS, CURRICULUM } from '../data/curriculum'
-import type { DrillTab, LessonBlock } from '../types/music'
+import type { DrillTab, LessonBlock, PracticePreset } from '../types/music'
 import { pianoAudio } from '../lib/pianoAudio'
 import { GrandStaff } from './GrandStaff'
 import { PianoKeyboard } from './PianoKeyboard'
+import { getPitchInfo } from '../lib/musicTheory'
+import { useDemoQueue, useLearningKeys } from './useLearningKeys'
+import './learning.css'
 
 interface RoadmapViewProps {
   completedLessonIds: string[]
   selectedLessonId: string | null
   onSelectLesson: (lessonId: string | null) => void
   onToggleLessonComplete: (lessonId: string) => void
-  onOpenSong: (songId: string) => void
+  onOpenSong: (songId: string, preset?: PracticePreset) => void
   onOpenDrill: (drill: DrillTab) => void
 }
 
@@ -59,7 +64,16 @@ const HandFingerDiagram: React.FC<{ caption: string }> = ({ caption }) => {
         </text>
         {fingerLabels.map((f) => (
           <g key={`lh-${f.n}`}>
-            <line x1={f.x} y1={f.y + 14} x2={96 + (f.x - 96) * 0.5} y2={88} stroke="var(--accent-lh)" strokeWidth={8} strokeLinecap="round" opacity={0.28} />
+            <line
+              x1={f.x}
+              y1={f.y + 14}
+              x2={96 + (f.x - 96) * 0.5}
+              y2={88}
+              stroke="var(--accent-lh)"
+              strokeWidth={8}
+              strokeLinecap="round"
+              opacity={0.28}
+            />
             <circle cx={f.x} cy={f.y} r={14} fill="var(--accent-lh)" />
             <text x={f.x} y={f.y + 4.5} textAnchor="middle" fontSize={13} fontWeight={700} fill="#fff">
               {f.n}
@@ -83,7 +97,16 @@ const HandFingerDiagram: React.FC<{ caption: string }> = ({ caption }) => {
         </text>
         {rightFingers.map((f) => (
           <g key={`rh-${f.n}`}>
-            <line x1={f.x} y1={f.y + 14} x2={314 + (f.x - 314) * 0.5} y2={88} stroke="var(--accent-rh)" strokeWidth={8} strokeLinecap="round" opacity={0.28} />
+            <line
+              x1={f.x}
+              y1={f.y + 14}
+              x2={314 + (f.x - 314) * 0.5}
+              y2={88}
+              stroke="var(--accent-rh)"
+              strokeWidth={8}
+              strokeLinecap="round"
+              opacity={0.28}
+            />
             <circle cx={f.x} cy={f.y} r={14} fill="var(--accent-rh)" />
             <text x={f.x} y={f.y + 4.5} textAnchor="middle" fontSize={13} fontWeight={700} fill="#fff">
               {f.n}
@@ -101,9 +124,92 @@ const HandFingerDiagram: React.FC<{ caption: string }> = ({ caption }) => {
   )
 }
 
+type KeyboardBlock = Extract<LessonBlock, { type: 'keyboard-demo' }>
+
+function LessonKeyboard({ block }: { block: KeyboardBlock }) {
+  const [found, setFound] = useState(new Set<number>())
+  const [last, setLast] = useState<number>()
+  const [playing, setPlaying] = useState<number>()
+  const { schedule, stop } = useDemoQueue()
+  const targets = block.targetMidis
+  const keys = useLearningKeys((midi) => {
+    stop()
+    setPlaying(undefined)
+    setLast(midi)
+    if (targets?.includes(midi)) setFound((prev) => new Set(prev).add(midi))
+  })
+  const play = () => {
+    stop()
+    pianoAudio.ensureContext()
+    const single = block.highlightMidis.length === 1
+    const line = single ? [block.highlightMidis[0], block.highlightMidis[0]] : block.highlightMidis
+    line.forEach((note, i) =>
+      schedule(() => {
+        pianoAudio.noteOn(note, single ? (i === 0 ? 0.28 : 0.9) : 0.7, 0.45)
+        setPlaying(note)
+      }, i * 580)
+    )
+    schedule(() => setPlaying(undefined), line.length * 580)
+  }
+  const finished = targets?.every((midi) => found.has(midi))
+  return (
+    <section className="lesson-demo">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h4>{block.title}</h4>
+        {targets ? (
+          <button
+            type="button"
+            className="learn-button"
+            onClick={() => {
+              setFound(new Set())
+              setLast(undefined)
+            }}
+          >
+            重新找
+          </button>
+        ) : (
+          <button type="button" className="learn-button" onClick={play}>
+            <Volume2 size={16} />
+            听示范
+          </button>
+        )}
+      </div>
+      <p className="text-sm text-[var(--text-secondary)]">{block.description}</p>
+      <div className={block.range[1] - block.range[0] <= 7 ? 'max-w-md mx-auto' : ''}>
+        <PianoKeyboard
+          compact
+          startMidi={block.range[0]}
+          endMidi={block.range[1]}
+          highlightMidis={targets ? [...found] : playing !== undefined ? [playing] : block.highlightMidis}
+          showNoteNames={targets ? 'none' : 'all'}
+          showLaptopKeys
+          {...keys}
+        />
+      </div>
+      <div role="status" className="text-sm font-medium text-[var(--accent-rh)]">
+        {targets && (
+          <span className="mr-3">
+            已找到 {found.size} / {targets.length}
+          </span>
+        )}
+        {finished
+          ? '三个 C 都找到了，听听从低到高的变化。'
+          : last !== undefined && (
+              <>
+                刚才弹了 {getPitchInfo(last).displayName}
+                {!targets &&
+                  block.highlightMidis.length === 1 &&
+                  (last === block.highlightMidis[0] ? '，找对了。再试着轻一点。' : '，再找找亮起的琴键。')}
+                {targets && !targets.includes(last) && '，再找找两颗黑键左边的白键。'}
+              </>
+            )}
+      </div>
+    </section>
+  )
+}
+
 const LessonBlockRenderer: React.FC<{ block: LessonBlock }> = ({ block }) => {
-  const [pressedMidis, setPressedMidis] = useState<Set<number>>(new Set())
-  const [foundMidis, setFoundMidis] = useState<Set<number>>(new Set())
+  const { schedule, stop } = useDemoQueue()
   const [playingProgIdx, setPlayingProgIdx] = useState<number | null>(null)
   const [activeChordHighlight, setActiveChordHighlight] = useState<number[]>([])
 
@@ -161,83 +267,13 @@ const LessonBlockRenderer: React.FC<{ block: LessonBlock }> = ({ block }) => {
     return <HandFingerDiagram caption={block.caption} />
   }
 
-  if (block.type === 'keyboard-demo') {
-    const isQuiz = Boolean(block.targetMidis && block.targetMidis.length > 0)
-    const allFound = isQuiz && block.targetMidis!.every((m) => foundMidis.has(m))
-
-    const handleDown = (midi: number) => {
-      pianoAudio.noteOn(midi, 0.78)
-      setPressedMidis((prev) => new Set(prev).add(midi))
-      if (isQuiz && block.targetMidis!.includes(midi)) {
-        setFoundMidis((prev) => new Set(prev).add(midi))
-      }
-    }
-    const handleUp = (midi: number) => {
-      pianoAudio.noteOff(midi)
-      setPressedMidis((prev) => {
-        const next = new Set(prev)
-        next.delete(midi)
-        return next
-      })
-    }
-
-    return (
-      <div
-        className="rounded-2xl p-4 sm:p-5 border space-y-3"
-        style={{ backgroundColor: 'var(--bg-surface-soft)', borderColor: 'var(--border-subtle)' }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h4 className="text-sm font-bold">{block.title}</h4>
-            <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-              {block.description}
-            </p>
-          </div>
-          {isQuiz && (
-            <div
-              className="px-3 py-1 rounded-full text-xs font-semibold"
-              style={{
-                backgroundColor: allFound ? 'var(--accent-ok-soft)' : 'var(--accent-rh-soft)',
-                color: allFound ? 'var(--accent-ok)' : 'var(--accent-rh)',
-              }}
-            >
-              {allFound
-                ? '全部找齐了！太棒了'
-                : `已找到 ${foundMidis.size} / ${block.targetMidis!.length}`}
-            </div>
-          )}
-        </div>
-
-        <PianoKeyboard
-          startMidi={block.range[0]}
-          endMidi={block.range[1]}
-          pressedMidis={pressedMidis}
-          highlightMidis={isQuiz ? Array.from(foundMidis) : block.highlightMidis}
-          targetHints={
-            isQuiz
-              ? Array.from(foundMidis).map((m) => ({
-                  midi: m,
-                  hand: 'right',
-                  matched: true,
-                }))
-              : []
-          }
-          showNoteNames={isQuiz ? 'none' : 'all'}
-          showSolfege={!isQuiz}
-          showLaptopKeys={false}
-          compact
-          onKeyDown={handleDown}
-          onKeyUp={handleUp}
-        />
-      </div>
-    )
-  }
+  if (block.type === 'keyboard-demo') return <LessonKeyboard block={block} />
 
   if (block.type === 'staff-demo') {
     const staffNotes = block.notes.map((n, i) => ({
       id: `demo-${i}`,
       midi: n.midi,
-      startBeat: i * 1.5,
+      startBeat: i,
       duration: 1,
       hand: n.clef === 'treble' ? ('right' as const) : ('left' as const),
       clef: n.clef,
@@ -255,7 +291,7 @@ const LessonBlockRenderer: React.FC<{ block: LessonBlock }> = ({ block }) => {
         </div>
         <GrandStaff
           notes={staffNotes}
-          totalMeasures={2}
+          totalMeasures={1}
           guideLevel="full"
           singleClef={block.clef === 'grand' ? undefined : block.clef}
           compact
@@ -316,7 +352,10 @@ const LessonBlockRenderer: React.FC<{ block: LessonBlock }> = ({ block }) => {
                   <span className="text-base font-bold" style={{ color: 'var(--accent-rh)' }}>
                     {item.name}
                   </span>
-                  <span className="text-xs font-medium inline-flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+                  <span
+                    className="text-xs font-medium inline-flex items-center gap-1"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
                     <Volume2 className="w-3.5 h-3.5" /> 试听
                   </span>
                 </div>
@@ -343,15 +382,17 @@ const LessonBlockRenderer: React.FC<{ block: LessonBlock }> = ({ block }) => {
 
   if (block.type === 'progression-demo') {
     const playSequence = () => {
+      stop()
+      pianoAudio.ensureContext()
       block.chords.forEach((c, idx) => {
-        window.setTimeout(() => {
+        schedule(() => {
           setPlayingProgIdx(idx)
           const midis = [...c.leftMidis, ...c.rightMidis]
           setActiveChordHighlight(midis)
           pianoAudio.playChord(midis, 32, 1.25, 0.72)
         }, idx * 1150)
       })
-      window.setTimeout(() => setPlayingProgIdx(null), block.chords.length * 1150 + 200)
+      schedule(() => setPlayingProgIdx(null), block.chords.length * 1150 + 200)
     }
 
     return (
@@ -385,6 +426,7 @@ const LessonBlockRenderer: React.FC<{ block: LessonBlock }> = ({ block }) => {
                 key={idx}
                 type="button"
                 onClick={() => {
+                  stop()
                   setPlayingProgIdx(idx)
                   const midis = [...c.leftMidis, ...c.rightMidis]
                   setActiveChordHighlight(midis)
@@ -444,6 +486,17 @@ const LessonBlockRenderer: React.FC<{ block: LessonBlock }> = ({ block }) => {
   )
 }
 
+const studies: Record<string, PracticePreset> = {
+  'ode-to-joy': { hand: 'right', start: 1, end: 2, guide: 'full' },
+  'starlight-relay': { hand: 'left', guide: 'landmark' },
+  'morning-breeze': { hand: 'right', start: 1, end: 4, guide: 'full' },
+  'canon-pop': { hand: 'both', start: 1, end: 2, mode: 'playalong', speed: 0.6 },
+  'summer-afternoon': { hand: 'left', start: 1, end: 4 },
+  'rain-window': { hand: 'left', start: 1, end: 4 },
+  'night-voyage': { hand: 'both', start: 1, end: 3, guide: 'pure' },
+  'fur-elise': { hand: 'right', start: 1, end: 3, guide: 'pure' },
+}
+
 export const RoadmapView: React.FC<RoadmapViewProps> = ({
   completedLessonIds,
   selectedLessonId,
@@ -452,370 +505,234 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
   onOpenSong,
   onOpenDrill,
 }) => {
-  const activeLessonId = selectedLessonId
-
-  const openLesson = (lessonId: string) => {
+  const open = (lessonId: string | null) => {
     onSelectLesson(lessonId)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    window.scrollTo({ top: 0 })
   }
+  const recommended = ALL_LESSONS.find((l) => !completedLessonIds.includes(l.id))
+  const lesson = ALL_LESSONS.find((l) => l.id === selectedLessonId)
+  const count = ALL_LESSONS.filter((l) => completedLessonIds.includes(l.id)).length
 
-  const backToMap = () => {
-    onSelectLesson(null)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
-  const nextUnfinishedLesson =
-    ALL_LESSONS.find((l) => !completedLessonIds.includes(l.id)) || ALL_LESSONS[0]
-  const totalPct = Math.round((completedLessonIds.length / Math.max(1, ALL_LESSONS.length)) * 100)
-
-  /* ==================== FOCUSED LESSON READER VIEW ==================== */
-  if (activeLessonId) {
-    const currentLesson =
-      ALL_LESSONS.find((l) => l.id === activeLessonId) || ALL_LESSONS[0]
-    const currentStage = CURRICULUM.find((s) => s.id === currentLesson.stageId)!
-    const isCompleted = completedLessonIds.includes(currentLesson.id)
-    const currentIdx = ALL_LESSONS.findIndex((l) => l.id === currentLesson.id)
-    const prevLesson = currentIdx > 0 ? ALL_LESSONS[currentIdx - 1] : null
-    const nextLesson = currentIdx < ALL_LESSONS.length - 1 ? ALL_LESSONS[currentIdx + 1] : null
-
+  if (lesson) {
+    const index = ALL_LESSONS.indexOf(lesson)
+    const stage = CURRICULUM.find((s) => s.id === lesson.stageId)!
+    const done = completedLessonIds.includes(lesson.id)
+    const link = lesson.practiceLink
+    const next = ALL_LESSONS[index + 1]
+    const prev = ALL_LESSONS[index - 1]
+    const preset: PracticePreset = {
+      hand: 'both',
+      guide: 'landmark',
+      mode: 'wait',
+      speed: 0.75,
+      ...(link?.type === 'song' && studies[link.songId]),
+    }
+    const independent = lesson.id === 's0-l4' || lesson.id === 's1-l1'
     return (
-      <div className="max-w-4xl mx-auto space-y-4">
-        {/* Sticky Top Lesson Navigation Bar */}
-        <div className="card-surface rounded-2xl p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5">
-          <button
-            type="button"
-            onClick={backToMap}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer"
-            style={{
-              borderColor: 'var(--border-strong)',
-              backgroundColor: 'var(--bg-surface-soft)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <ArrowLeft className="w-4 h-4" />
-            返回学习路线
+      <article className="lesson-reader max-w-4xl mx-auto space-y-4">
+        <nav aria-label="课程导航" className="flex flex-wrap items-center justify-between gap-2">
+          <button className="learn-button" onClick={() => open(null)}>
+            <ArrowLeft size={16} />
+            学习路线
           </button>
-
-          {/* Quick Jump Dropdown to any Lesson */}
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-1 min-w-0">
             <select
               aria-label="快速切换课程"
-              value={currentLesson.id}
-              onChange={(e) => openLesson(e.target.value)}
-              className="text-xs sm:text-sm font-semibold rounded-xl px-3 py-1.5 border cursor-pointer max-w-[230px] sm:max-w-xs truncate"
-              style={{
-                backgroundColor: 'var(--bg-surface-soft)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
+              value={lesson.id}
+              onChange={(e) => open(e.target.value)}
+              className="learn-button min-w-0 max-w-[210px] sm:max-w-xs truncate"
             >
-              {CURRICULUM.map((stage) => (
-                <optgroup key={stage.id} label={`${stage.code} · ${stage.title}`}>
-                  {stage.lessons.map((l) => (
+              {CURRICULUM.map((s) => (
+                <optgroup key={s.id} label={s.title}>
+                  {s.lessons.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {completedLessonIds.includes(l.id) ? '✓ ' : ''}
+                      {completedLessonIds.includes(l.id) && '✓ '}
                       {l.order}. {l.title}
                     </option>
                   ))}
                 </optgroup>
               ))}
             </select>
-
             <button
-              type="button"
-              disabled={!prevLesson}
-              onClick={() => prevLesson && openLesson(prevLesson.id)}
-              className="p-1.5 rounded-xl border disabled:opacity-35 cursor-pointer"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-soft)' }}
-              title="上一课"
+              className="learn-button"
+              aria-label="上一课"
+              disabled={!prev}
+              onClick={() => open(prev.id)}
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft size={16} />
             </button>
             <button
-              type="button"
-              disabled={!nextLesson}
-              onClick={() => nextLesson && openLesson(nextLesson.id)}
-              className="p-1.5 rounded-xl border disabled:opacity-35 cursor-pointer"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-soft)' }}
-              title="下一课"
+              className="learn-button"
+              aria-label="下一课"
+              disabled={!next}
+              onClick={() => open(next.id)}
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight size={16} />
             </button>
           </div>
-        </div>
+        </nav>
 
-        {/* Main Interactive Lesson Card */}
-        <div className="card-surface rounded-2xl p-5 sm:p-8 space-y-6">
-          <div className="space-y-3 border-b pb-5" style={{ borderColor: 'var(--border-subtle)' }}>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span
-                className="px-2.5 py-0.5 rounded-full font-bold text-white"
-                style={{ backgroundColor: currentStage.accent }}
-              >
-                {currentStage.code} · {currentStage.title}
+        <div className="card-surface rounded-2xl p-4 sm:p-8 space-y-6">
+          <header className="space-y-3 pb-5 border-b border-[var(--border-subtle)]">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-secondary)]">
+              <span className="font-bold text-[var(--accent-rh)]">
+                {stage.title} · 第 {lesson.order} 课
               </span>
-              <span className="inline-flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
-                <Clock className="w-3.5 h-3.5" /> 预计 {currentLesson.durationMin} 分钟
+              <span className="inline-flex items-center gap-1">
+                <Clock size={13} />
+                {lesson.durationMin} 分钟
               </span>
-              {isCompleted && (
-                <span
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold"
-                  style={{ backgroundColor: 'var(--accent-ok-soft)', color: 'var(--accent-ok)' }}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" /> 已掌握
+              {done && (
+                <span className="inline-flex items-center gap-1">
+                  <CheckCircle2 size={14} />
+                  已学完
                 </span>
               )}
             </div>
-
-            <h2 className="text-xl sm:text-2xl font-bold font-serif-editorial">
-              {currentLesson.title}
-            </h2>
-            <p className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              {currentLesson.summary}
-            </p>
-
-            <div className="flex flex-wrap gap-2 pt-1">
-              {currentLesson.goals.map((g, i) => (
-                <span
-                  key={i}
-                  className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg border"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface-soft)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  <BookOpen className="w-3 h-3" style={{ color: 'var(--accent-rh)' }} />
+            <h2 className="text-2xl sm:text-3xl font-bold font-serif-editorial">{lesson.title}</h2>
+            <p className="text-sm leading-relaxed text-[var(--text-secondary)]">{lesson.summary}</p>
+            <div className="flex flex-wrap gap-4 text-xs">
+              {lesson.goals.map((g) => (
+                <span key={g} className="inline-flex items-center gap-1">
+                  <BookOpen size={14} className="text-[var(--accent-rh)]" />
                   {g}
                 </span>
               ))}
             </div>
-          </div>
-
-          <div className="space-y-5">
-            {currentLesson.blocks.map((block, idx) => (
-              <LessonBlockRenderer key={`${currentLesson.id}-${idx}`} block={block} />
-            ))}
-          </div>
-
-          {/* Bottom Lesson Actions */}
-          <div
-            className="pt-5 border-t flex flex-wrap items-center justify-between gap-3"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
+          </header>
+          {lesson.blocks.map((block, i) => (
+            <LessonBlockRenderer key={lesson.id + i} block={block} />
+          ))}
+          {link && (
+            <section className="lesson-demo">
+              <h4>{independent ? '从听到读，试试这一段' : '把这一课用起来'}</h4>
+              <div className="flex flex-wrap gap-2">
+                {link.type === 'song' ? (
+                  <>
+                    <button
+                      className="learn-button"
+                      onClick={() => onOpenSong(link.songId, { ...preset, mode: 'listen', hand: 'both' })}
+                    >
+                      <Headphones size={16} />
+                      听示范
+                    </button>
+                    <button
+                      className="learn-button learn-primary"
+                      onClick={() => onOpenSong(link.songId, preset)}
+                    >
+                      <Music2 size={16} />
+                      {link.label}
+                    </button>
+                    {link.songId === 'morning-breeze' && (
+                      <>
+                        <button
+                          className="learn-button"
+                          onClick={() => onOpenSong(link.songId, { ...preset, hand: 'left' })}
+                        >
+                          换左手
+                        </button>
+                        <button
+                          className="learn-button"
+                          onClick={() =>
+                            onOpenSong(link.songId, { ...preset, hand: 'both', mode: 'playalong' })
+                          }
+                        >
+                          75% 合手
+                        </button>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <button className="learn-button learn-primary" onClick={() => onOpenDrill(link.drill)}>
+                    <Play size={16} />
+                    {link.label}
+                  </button>
+                )}
+                {independent && (
+                  <button className="learn-button" onClick={() => onOpenDrill('transfer')}>
+                    独立试读新谱
+                    <ArrowRight size={16} />
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+          <div className="flex flex-wrap justify-between items-center gap-3 border-t border-[var(--border-subtle)] pt-5">
             <button
-              type="button"
-              onClick={() => onToggleLessonComplete(currentLesson.id)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border transition-all cursor-pointer"
-              style={{
-                borderColor: isCompleted ? 'var(--accent-ok)' : 'var(--border-strong)',
-                backgroundColor: isCompleted ? 'var(--accent-ok-soft)' : 'var(--bg-surface-soft)',
-                color: isCompleted ? 'var(--accent-ok)' : 'var(--text-primary)',
-              }}
+              className="learn-button"
+              aria-pressed={done}
+              onClick={() => onToggleLessonComplete(lesson.id)}
             >
-              <CheckCircle2 className="w-4 h-4" />
-              {isCompleted ? '已完成本课（点击可取消）' : '学完了！标记本课完成'}
+              <CheckCircle2 size={16} />
+              {done ? '已学完 · 取消标记' : '标记本课完成'}
             </button>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {currentLesson.practiceLink && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (currentLesson.practiceLink!.type === 'song') {
-                      onOpenSong(currentLesson.practiceLink!.songId)
-                    } else {
-                      onOpenDrill(currentLesson.practiceLink!.drill)
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-semibold text-white cursor-pointer"
-                  style={{ backgroundColor: 'var(--accent-lh)' }}
-                >
-                  <Play className="w-4 h-4" />
-                  {currentLesson.practiceLink.label}
-                </button>
-              )}
-
-              {nextLesson && (
-                <button
-                  type="button"
-                  onClick={() => openLesson(nextLesson.id)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-semibold text-white cursor-pointer"
-                  style={{ backgroundColor: 'var(--accent-rh)' }}
-                >
-                  下一课
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              )}
-            </div>
+            <button className="learn-button learn-primary" onClick={() => open(next?.id ?? null)}>
+              {next ? '下一课' : '返回学习路线'}
+              <ArrowRight size={16} />
+            </button>
           </div>
         </div>
-      </div>
+      </article>
     )
   }
 
-  /* ==================== ROADMAP OVERVIEW MAP VIEW ==================== */
   return (
-    <div className="space-y-6">
-      {/* Top Overview Banner */}
-      <div className="card-surface rounded-2xl p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1.5 max-w-2xl">
-          <h2 className="text-lg sm:text-xl font-bold font-serif-editorial">
-            零基础 → 独立弹琴 · 五阶段学习路线图
-          </h2>
-          <p className="text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-            点击下方任意一节微课即可进入互动课堂；每课约 10 分钟，学完直接衔接对应曲目或专项训练。
+    <div className="learning-road">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+        <div className="space-y-2">
+          <h2 className="font-serif-editorial text-3xl font-bold">学习路线</h2>
+          <p className="text-sm text-[var(--text-secondary)]">
+            从第一个音到独立读谱 · 已学 {count} / {ALL_LESSONS.length} 课
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="text-right">
-            <div className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-              总体进度 {completedLessonIds.length} / {ALL_LESSONS.length} 课
-            </div>
-            <div
-              className="w-36 h-2 rounded-full mt-1.5 overflow-hidden"
-              style={{ backgroundColor: 'var(--bg-surface-soft)' }}
-            >
-              <div
-                className="h-full rounded-full transition-all"
-                style={{ width: `${Math.max(4, totalPct)}%`, backgroundColor: 'var(--accent-rh)' }}
-              />
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => openLesson(nextUnfinishedLesson.id)}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white cursor-pointer"
-            style={{ backgroundColor: 'var(--accent-rh)' }}
-          >
-            {completedLessonIds.length === 0 ? '从第 1 课开始' : '继续下一课'}
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
+        <button
+          className="learn-button learn-primary"
+          onClick={() => open(recommended?.id ?? ALL_LESSONS[0].id)}
+        >
+          {count === 0 ? '从第一课开始' : recommended ? '继续学习' : '从头复习'} <ArrowRight size={16} />
+        </button>
       </div>
-
-      {/* Visual Stage Cards with 2-Column Lesson Grids */}
-      <div className="space-y-5">
-        {CURRICULUM.map((stage) => {
-          const doneCount = stage.lessons.filter((l) =>
-            completedLessonIds.includes(l.id)
-          ).length
-          const isStageDone = doneCount === stage.lessons.length
-
-          return (
-            <section key={stage.id} className="card-surface rounded-2xl p-5 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className="text-xs font-bold px-2.5 py-0.5 rounded-full text-white"
-                      style={{ backgroundColor: stage.accent }}
-                    >
-                      {stage.code}
+      {CURRICULUM.map((stage, i) => {
+        const completed = stage.lessons.filter((l) => completedLessonIds.includes(l.id)).length
+        return (
+          <section key={stage.id} className="learning-stage card-surface">
+            <header>
+              <div className="flex items-center gap-3 text-xs font-medium text-[var(--text-secondary)]">
+                <span className="font-mono font-semibold text-[var(--accent-rh)]">阶段 0{i + 1}</span>
+                {completed} / {stage.lessons.length} 课
+              </div>
+              <h3 className="font-serif-editorial text-xl font-bold">{stage.title}</h3>
+              <p className="text-sm leading-relaxed text-[var(--text-secondary)]">{stage.outcome}</p>
+            </header>
+            <div>
+              {stage.lessons.map((l) => {
+                const done = completedLessonIds.includes(l.id)
+                const active = l === recommended
+                return (
+                  <button
+                    key={l.id}
+                    className="learning-row"
+                    aria-current={active ? 'step' : undefined}
+                    onClick={() => open(l.id)}
+                  >
+                    <span className="lesson-index">
+                      {done ? <Check size={16} aria-label="已完成" /> : l.order}
                     </span>
-                    <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                      建议周期：{stage.timeframe}
-                    </span>
-                    {isStageDone && (
-                      <span
-                        className="text-xs font-bold px-2 py-0.5 rounded-full"
-                        style={{ backgroundColor: 'var(--accent-ok-soft)', color: 'var(--accent-ok)' }}
-                      >
-                        本阶段已通关 ✓
-                      </span>
+                    <span className="font-medium">{l.title}</span>
+                    {active && (
+                      <span className="hidden sm:inline text-xs text-[var(--accent-rh)]">下一课</span>
                     )}
-                  </div>
-                  <h3 className="text-base sm:text-lg font-bold font-serif-editorial">
-                    {stage.title}
-                  </h3>
-                  <p className="text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    阶段目标：{stage.outcome}
-                  </p>
-                </div>
-
-                <div
-                  className="text-xs font-mono font-bold px-3 py-1 rounded-full"
-                  style={{ backgroundColor: 'var(--bg-surface-soft)', color: 'var(--text-secondary)' }}
-                >
-                  {doneCount} / {stage.lessons.length} 课
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {stage.lessons.map((lesson) => {
-                  const done = completedLessonIds.includes(lesson.id)
-                  const isRecommendedNext = lesson.id === nextUnfinishedLesson.id
-
-                  return (
-                    <button
-                      key={lesson.id}
-                      type="button"
-                      onClick={() => openLesson(lesson.id)}
-                      className="group text-left p-4 rounded-xl border transition-all hover:-translate-y-0.5 flex flex-col justify-between gap-3 cursor-pointer"
-                      style={{
-                        borderColor: isRecommendedNext
-                          ? 'var(--accent-rh)'
-                          : done
-                            ? 'var(--accent-ok)'
-                            : 'var(--border-subtle)',
-                        backgroundColor: isRecommendedNext
-                          ? 'var(--accent-rh-soft)'
-                          : 'var(--bg-surface-soft)',
-                      }}
-                    >
-                      <div className="flex items-start gap-3">
-                        <span
-                          className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-xs font-bold text-white mt-0.5"
-                          style={{
-                            backgroundColor: done
-                              ? 'var(--accent-ok)'
-                              : isRecommendedNext
-                                ? 'var(--accent-rh)'
-                                : stage.accent,
-                          }}
-                        >
-                          {done ? <Check className="w-4 h-4" /> : lesson.order}
-                        </span>
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-bold leading-snug">
-                              {lesson.title}
-                            </span>
-                          </div>
-                          <p
-                            className="text-xs leading-relaxed line-clamp-2"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            {lesson.summary}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between pl-10 text-xs">
-                        <span className="inline-flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
-                          <Clock className="w-3.5 h-3.5" />
-                          约 {lesson.durationMin} 分钟
-                        </span>
-                        <span
-                          className="inline-flex items-center gap-1 font-bold transition-transform group-hover:translate-x-0.5"
-                          style={{
-                            color: done ? 'var(--accent-ok)' : 'var(--accent-rh)',
-                          }}
-                        >
-                          {done ? '进入复习' : isRecommendedNext ? '推荐开始' : '进入学习'}
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </span>
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-            </section>
-          )
-        })}
-      </div>
+                    <span className="text-xs text-[var(--text-secondary)] whitespace-nowrap">
+                      {l.durationMin} 分钟
+                    </span>
+                    <ChevronRight size={16} />
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+        )
+      })}
     </div>
   )
 }

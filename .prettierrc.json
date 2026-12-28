@@ -1,0 +1,9 @@
+{
+  "semi": false,
+  "singleQuote": true,
+  "printWidth": 110,
+  "trailingComma": "es5",
+  "overrides": [
+    { "files": "src/data/repertoire.ts", "options": { "printWidth": 160 } }
+  ]
+}

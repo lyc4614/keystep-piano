@@ -6,7 +6,38 @@ export type ThemeMode = 'ivory' | 'night'
 export type PracticeMode = 'listen' | 'wait' | 'playalong'
 export type HandFilter = 'both' | 'right' | 'left'
 export type AppTab = 'dashboard' | 'roadmap' | 'studio' | 'drills' | 'repertoire'
-export type DrillTab = 'sight' | 'rhythm' | 'chord'
+export type DrillTab = 'sight' | 'rhythm' | 'chord' | 'transfer'
+
+export interface PracticePreset {
+  mode?: PracticeMode
+  hand?: HandFilter
+  guide?: GuideLevel
+  speed?: number
+  start?: number
+  end?: number
+}
+
+export interface PracticeSession {
+  songId: string
+  mode: 'wait' | 'playalong'
+  hand: HandFilter
+  guide: GuideLevel
+  speed: number
+  accuracy: number
+  correct: number
+  wrong: number
+  missed: number
+  target: number
+  fullSong: boolean
+  mastered: boolean
+  weakMeasure?: number
+  fromSeek?: boolean
+  start?: number
+  end?: number
+  weakReason?: string
+  durationSec: number
+  at: string
+}
 
 export interface NoteEvent {
   id: string
@@ -111,8 +142,7 @@ export interface Lesson {
   goals: string[]
   blocks: LessonBlock[]
   practiceLink?:
-    | { type: 'song'; songId: string; label: string }
-    | { type: 'drill'; drill: DrillTab; label: string }
+    { type: 'song'; songId: string; label: string } | { type: 'drill'; drill: DrillTab; label: string }
 }
 
 export interface Stage {
@@ -129,6 +159,8 @@ export interface Stage {
 
 export interface SongProgress {
   bestAccuracy: number
+  bestFullAccuracy?: number
+  legacyBest?: number
   sessions: number
   lastPlayedAt: string
   mastered: boolean
@@ -141,6 +173,11 @@ export interface DailyChecklist {
 }
 
 export interface UserProgress {
+  version: 2
+  goal: 5 | 15 | 30
+  history: PracticeSession[]
+  transfers: { correct: number; total: number; at: string }[]
+  dailySeconds: Record<string, number>
   completedLessonIds: string[]
   songStats: Record<string, SongProgress>
   dailyMinutesByDate: Record<string, number>

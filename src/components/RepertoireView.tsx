@@ -1,205 +1,180 @@
-import React, { useMemo, useState } from 'react'
-import { CheckCircle2, Music, Play, Star } from 'lucide-react'
+import { useState } from 'react'
+import { ArrowRight, CheckCircle2, Heart, Play, Search, Square } from 'lucide-react'
 import { REPERTOIRE } from '../data/repertoire'
-import type { Song, UserProgress } from '../types/music'
+import { titleOf, retryPreset, weakSpots } from '../lib/plan'
+import { getLaptopKeyForMidi } from '../lib/musicTheory'
+import type { PracticePreset, Song, UserProgress } from '../types/music'
+import { usePreview } from './usePreview'
+import { ConcertArt } from './ConcertArt'
+import './library.css'
 
-interface RepertoireViewProps {
+interface Props {
   progress: UserProgress
-  onOpenSong: (songId: string) => void
-  onToggleFavorite: (songId: string) => void
+  onOpenSong: (id: string, preset?: PracticePreset) => void
+  onToggleFavorite: (id: string) => void
 }
 
-const CATEGORY_LABELS: Record<Song['category'], { label: string; color: string; bg: string }> = {
-  pop: { label: '流行抒情', color: 'var(--accent-rh)', bg: 'var(--accent-rh-soft)' },
-  cinematic: { label: '影视/动漫风', color: 'var(--accent-lh)', bg: 'var(--accent-lh-soft)' },
-  classical: { label: '古典启蒙', color: 'var(--accent-ok)', bg: 'var(--accent-ok-soft)' },
+const categories = { all: '全部曲目', pop: '流行', classical: '古典', cinematic: '影视风格', fav: '我的收藏' }
+type Filter = keyof typeof categories
+
+function stages(song: Song): { label: string; preset: PracticePreset }[] {
+  const twoHands = song.notes.some((n) => n.hand === 'left')
+  return [
+    {
+      label: twoHands ? '右手旋律' : '前两小节',
+      preset: { mode: 'wait', guide: 'full', hand: 'right', end: twoHands ? song.totalMeasures : 2 },
+    },
+    ...(twoHands
+      ? [{ label: '左手伴奏', preset: { mode: 'wait', hand: 'left', guide: 'full' } as const }]
+      : []),
+    { label: twoHands ? '双手合练' : '地标识谱', preset: { mode: 'wait', hand: 'both', guide: 'landmark' } },
+    { label: '节拍挑战', preset: { mode: 'playalong', speed: 0.75, guide: 'pure' } },
+  ]
 }
 
-export const RepertoireView: React.FC<RepertoireViewProps> = ({
-  progress,
-  onOpenSong,
-  onToggleFavorite,
-}) => {
-  const [catFilter, setCatFilter] = useState<'all' | Song['category'] | 'fav'>('all')
-  const [levelFilter, setLevelFilter] = useState<'all' | 1 | 2 | 3>('all')
-
-  const filtered = useMemo(() => {
-    return REPERTOIRE.filter((s) => {
-      if (catFilter === 'fav' && !progress.favoriteSongIds.includes(s.id)) return false
-      if (catFilter !== 'all' && catFilter !== 'fav' && s.category !== catFilter) return false
-      if (levelFilter !== 'all' && s.level !== levelFilter) return false
-      return true
-    })
-  }, [catFilter, levelFilter, progress.favoriteSongIds])
-
+export function RepertoireView({ progress: p, onOpenSong, onToggleFavorite }: Props) {
+  const [category, setCategory] = useState<Filter>('all')
+  const [level, setLevel] = useState(0)
+  const [term, setTerm] = useState('')
+  const { playing, toggle } = usePreview()
+  const weak = weakSpots(p.history)
+  const songs = REPERTOIRE.filter(
+    (s) =>
+      (category === 'all' ||
+        (category === 'fav' ? p.favoriteSongIds.includes(s.id) : category === s.category)) &&
+      (!level || level === s.level) &&
+      [s.title, s.subtitle, ...s.skills, s.keySignature]
+        .join(' ')
+        .toLowerCase()
+        .includes(term.trim().toLowerCase())
+  )
   return (
-    <div className="space-y-5">
-      {/* Header & Filter Bar */}
-      <div className="card-surface rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-bold font-serif-editorial">分级交互曲库</h2>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-            按你的偏好配比：70% 流行抒情与影视纯音 + 30% 经典好听古典启蒙，全部自带分步拆解与等待跟弹
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {(
-            [
-              { id: 'all', label: '全部曲目' },
-              { id: 'pop', label: '流行抒情' },
-              { id: 'cinematic', label: '影视/动漫' },
-              { id: 'classical', label: '古典启蒙' },
-              { id: 'fav', label: '★ 我的收藏' },
-            ] as const
-          ).map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => setCatFilter(c.id)}
-              className="px-3 py-1.5 rounded-xl font-semibold border cursor-pointer"
-              style={{
-                borderColor: catFilter === c.id ? 'var(--accent-rh)' : 'var(--border-subtle)',
-                backgroundColor: catFilter === c.id ? 'var(--accent-rh-soft)' : 'transparent',
-                color: catFilter === c.id ? 'var(--accent-rh)' : 'var(--text-secondary)',
-              }}
-            >
-              {c.label}
-            </button>
-          ))}
-
-          <div className="h-5 w-px mx-1 hidden sm:block" style={{ backgroundColor: 'var(--border-subtle)' }} />
-
-          {(['all', 1, 2, 3] as const).map((lv) => (
-            <button
-              key={String(lv)}
-              type="button"
-              onClick={() => setLevelFilter(lv)}
-              className="px-2.5 py-1.5 rounded-xl font-semibold border cursor-pointer"
-              style={{
-                borderColor: levelFilter === lv ? 'var(--accent-lh)' : 'var(--border-subtle)',
-                backgroundColor: levelFilter === lv ? 'var(--accent-lh-soft)' : 'transparent',
-                color: levelFilter === lv ? 'var(--accent-lh)' : 'var(--text-secondary)',
-              }}
-            >
-              {lv === 'all' ? '全难度' : `Lv.${lv}`}
-            </button>
-          ))}
-        </div>
+    <section className="ks-library">
+      <div className="library-head">
+        <h1>分级曲库</h1>
+        <label>
+          <Search size={17} />
+          <input
+            type="search"
+            aria-label="搜索曲名或技巧"
+            placeholder="搜索曲名、调性或技巧"
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+          />
+        </label>
       </div>
-
-      {/* Song Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {filtered.map((song) => {
-          const cat = CATEGORY_LABELS[song.category]
-          const stat = progress.songStats[song.id]
-          const isFav = progress.favoriteSongIds.includes(song.id)
-          const isActive = progress.activeSongId === song.id
-
+      <div className="library-filters">
+        <div role="group" aria-label="曲目风格">
+          {(Object.keys(categories) as Filter[]).map((key) => (
+            <button key={key} aria-pressed={category === key} onClick={() => setCategory(key)}>
+              {categories[key]}
+            </button>
+          ))}
+        </div>
+        <select aria-label="选择难度" value={level} onChange={(e) => setLevel(Number(e.target.value))}>
+          <option value="0">全部难度</option>
+          <option value="1">一级 · 入门</option>
+          <option value="2">二级 · 合手</option>
+          <option value="3">三级 · 进阶</option>
+        </select>
+      </div>
+      <div className="library-grid">
+        {songs.map((song) => {
+          const { id } = song
+          const stat = p.songStats[id],
+            spot = weak.find((s) => s.songId === id)
+          const favorite = p.favoriteSongIds.includes(id)
+          const title = titleOf(id)
+          const playable = song.notes.every((n) => getLaptopKeyForMidi(n.midi))
+          const listening = playing === id
           return (
-            <div
-              key={song.id}
-              className="card-surface rounded-2xl p-5 flex flex-col justify-between gap-4 transition-all hover:-translate-y-0.5"
-              style={{
-                borderColor: isActive ? 'var(--accent-rh)' : 'var(--border-subtle)',
-              }}
-            >
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className="text-[11px] font-bold px-2 py-0.5 rounded-md"
-                      style={{ backgroundColor: cat.bg, color: cat.color }}
-                    >
-                      {cat.label}
-                    </span>
-                    <span
-                      className="text-[11px] font-bold px-2 py-0.5 rounded-md"
-                      style={{ backgroundColor: 'var(--bg-surface-soft)', color: 'var(--text-secondary)' }}
-                    >
-                      Lv.{song.level}
-                    </span>
-                    <span className="text-[11px] font-mono" style={{ color: 'var(--text-muted)' }}>
-                      {song.keySignature} · {song.timeSignature[0]}/{song.timeSignature[1]} · {song.bpm} BPM
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    aria-label="收藏曲目"
-                    onClick={() => onToggleFavorite(song.id)}
-                    className="p-1.5 rounded-lg cursor-pointer"
-                    style={{ color: isFav ? '#e59f1f' : 'var(--text-muted)' }}
-                  >
-                    <Star className="w-4 h-4" fill={isFav ? '#e59f1f' : 'none'} />
-                  </button>
-                </div>
-
-                <div>
-                  <h3 className="text-base font-bold flex items-center gap-2">
-                    {song.title}
-                    {stat?.mastered && (
-                      <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-ok)' }} />
-                    )}
-                  </h3>
-                  <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                    {song.subtitle}
-                  </p>
-                </div>
-
-                <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  {song.description}
-                </p>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {song.skills.map((sk) => (
-                    <span
-                      key={sk}
-                      className="text-[11px] px-2 py-0.5 rounded-md"
-                      style={{ backgroundColor: 'var(--bg-surface-soft)', color: 'var(--text-secondary)' }}
-                    >
-                      {sk}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div
-                className="pt-3 border-t flex items-center justify-between gap-3"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              >
-                <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {stat ? (
-                    <span>
-                      最佳准确率 <strong style={{ color: 'var(--accent-ok)' }}>{stat.bestAccuracy}%</strong> · 已练 {stat.sessions} 次
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1">
-                      <Music className="w-3.5 h-3.5" /> 尚未开始练习
-                    </span>
-                  )}
-                </div>
-
+            <article key={id} className="card-surface album">
+              <div className="album-main">
                 <button
-                  type="button"
-                  onClick={() => onOpenSong(song.id)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
-                  style={{ backgroundColor: 'var(--accent-rh)' }}
+                  className="album-play"
+                  aria-label={(listening ? '停止试听' : '试听') + title}
+                  onClick={() => toggle(song, 1, Math.min(song.totalMeasures, 4))}
                 >
-                  <Play className="w-3.5 h-3.5" />
-                  进入工作台练琴
+                  <ConcertArt cover index={REPERTOIRE.indexOf(song)} />
+                  <span>
+                    {listening ? (
+                      <Square size={13} fill="currentColor" />
+                    ) : (
+                      <Play size={13} fill="currentColor" />
+                    )}
+                  </span>
+                </button>
+                <div>
+                  <p>
+                    Lv.{song.level} · {categories[song.category]}　{song.keySignature}　{song.bpm} BPM
+                  </p>
+                  <h2>
+                    {title}
+                    {stat?.mastered && <CheckCircle2 size={17} aria-label="已熟练" />}
+                  </h2>
+                  <small>{song.skills.slice(0, 2).join(' · ')}</small>
+                </div>
+                <button
+                  className="album-fav"
+                  aria-pressed={favorite}
+                  aria-label={(favorite ? '取消收藏' : '收藏') + title}
+                  onClick={() => onToggleFavorite(id)}
+                >
+                  <Heart size={18} fill={favorite ? 'currentColor' : 'none'} />
                 </button>
               </div>
-            </div>
+              <div className="album-sections">
+                {stages(song).map((stage) => (
+                  <button key={stage.label} onClick={() => onOpenSong(id, stage.preset)}>
+                    {stage.label}
+                  </button>
+                ))}
+              </div>
+              <div className="album-foot">
+                {spot ? (
+                  <button onClick={() => onOpenSong(id, retryPreset(spot))}>
+                    复习第 {spot.weakMeasure} 小节
+                  </button>
+                ) : (
+                  <span>
+                    {stat
+                      ? '已练 ' +
+                        stat.sessions +
+                        ' 遍' +
+                        (stat.bestFullAccuracy != null
+                          ? ' · 整曲节拍最佳 ' + stat.bestFullAccuracy + '%'
+                          : stat.legacyBest != null
+                            ? ' · 旧版最佳 ' + stat.legacyBest + '%'
+                            : '')
+                      : song.totalMeasures + ' 小节 · ' + (playable ? '电脑键位齐全' : '部分音需点按琴键')}
+                  </span>
+                )}
+                <button onClick={() => onOpenSong(id, { mode: 'wait', hand: 'both', guide: p.guideLevel })}>
+                  练习全曲 <ArrowRight size={15} />
+                </button>
+              </div>
+            </article>
           )
         })}
       </div>
-
-      {filtered.length === 0 && (
-        <div className="card-surface rounded-2xl p-10 text-center text-sm" style={{ color: 'var(--text-muted)' }}>
-          当前筛选条件下没有曲目，切换筛选条件看看全部内置曲库吧。
+      {songs.length === 0 && (
+        <div className="empty-shelf">
+          <p>
+            {category === 'fav' && !p.favoriteSongIds.length
+              ? '点曲名右侧的爱心，收藏想练的曲子。'
+              : '没有符合这些条件的曲目。'}
+          </p>
+          <button
+            onClick={() => {
+              setLevel(0)
+              setTerm('')
+              setCategory('all')
+            }}
+          >
+            查看全部曲目
+          </button>
         </div>
       )}
-    </div>
+    </section>
   )
 }

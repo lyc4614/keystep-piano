@@ -1,8 +1,8 @@
-import React from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 import { Cable, CheckCircle2, Info, Piano, RefreshCw, Volume2, X } from 'lucide-react'
 import type { MidiDeviceInfo, MidiSupportStatus } from '../lib/midiManager'
 import type { TonePreset } from '../types/music'
-import { getPitchInfo } from '../lib/musicTheory'
+import { getLaptopKeyForMidi, getPitchInfo, isBlackKey } from '../lib/musicTheory'
 import { pianoAudio } from '../lib/pianoAudio'
 
 interface MidiModalProps {
@@ -17,10 +17,17 @@ interface MidiModalProps {
 }
 
 const TONE_OPTIONS: { id: TonePreset; name: string; desc: string }[] = [
-  { id: 'grand', name: '温润三角琴', desc: '均衡自然，古典与流行通吃' },
-  { id: 'bright', name: '清亮流行琴', desc: '雅马哈风格颗粒感，旋律通透' },
-  { id: 'ep', name: '复古电钢 EP', desc: '温柔 Rhodes 质感，深夜练流行绝配' },
+  { id: 'grand', name: '温润三角琴', desc: '均衡自然，适合练习' },
+  { id: 'bright', name: '清亮流行琴', desc: '起音明亮，旋律清晰' },
+  { id: 'ep', name: '复古电钢 EP', desc: '音色柔和，余韵较长' },
 ]
+
+const keyRows = [
+  [60, 71],
+  [72, 81],
+  [48, 59],
+  [40, 47],
+] as const
 
 export const MidiModal: React.FC<MidiModalProps> = ({
   open,
@@ -32,15 +39,28 @@ export const MidiModal: React.FC<MidiModalProps> = ({
   tonePreset,
   onTonePresetChange,
 }) => {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    if (!open || !dialog.current) return
+    const el = dialog.current
+    el.showModal()
+    return () => el.close()
+  }, [open])
   if (!open) return null
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-xs"
+    <dialog
+      ref={dialog}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="piano-devices-title"
+      className="m-auto rounded-2xl bg-transparent w-[min(34rem,94vw)] backdrop:bg-black/45 backdrop:backdrop-blur-xs"
+      style={{ color: 'var(--text-primary)' }}
+      onCancel={onClose}
       onClick={onClose}
     >
       <div
-        className="card-surface w-full max-w-lg rounded-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto"
+        className="card-surface w-full rounded-2xl p-4 sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto overscroll-contain"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -52,14 +72,17 @@ export const MidiModal: React.FC<MidiModalProps> = ({
               <Cable className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold">钢琴设备、音色与 MIDI 连接</h3>
+              <h3 id="piano-devices-title" className="text-base font-bold">
+                音色与输入设备
+              </h3>
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                支持笔记本键盘即刻体验，也支持 USB 直连电钢琴实时判音
+                选择音色试听，或查看下方的电脑键位
               </p>
             </div>
           </div>
           <button
             type="button"
+            aria-label="关闭设备设置"
             onClick={onClose}
             className="p-2 rounded-lg hover:opacity-75 cursor-pointer"
             style={{ color: 'var(--text-muted)' }}
@@ -81,6 +104,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
                 <button
                   key={t.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => {
                     onTonePresetChange(t.id)
                     pianoAudio.setPreset(t.id)
@@ -132,10 +156,10 @@ export const MidiModal: React.FC<MidiModalProps> = ({
           {midiStatus === 'unsupported' ? (
             <div className="text-xs leading-relaxed space-y-1.5" style={{ color: 'var(--text-secondary)' }}>
               <p className="font-semibold" style={{ color: 'var(--accent-lh)' }}>
-                当前浏览器不支持网页直连 Web MIDI（如 iPad / Safari）
+                当前浏览器无法使用 Web MIDI
               </p>
               <p>
-                你依然可以流畅使用虚拟键盘、触控跟弹、看谱和全部课程！如果需要插电钢 USB 实时判音，建议在笔记本电脑上使用 Chrome 或 Edge 浏览器打开本网站。
+                可以继续用屏幕琴键或电脑键盘练习。需要连接电钢琴时，请尝试在电脑上用 Chrome 或 Edge 打开。
               </p>
             </div>
           ) : midiDevices.length > 0 ? (
@@ -160,11 +184,15 @@ export const MidiModal: React.FC<MidiModalProps> = ({
               ))}
 
               {lastMidiNote && (
-                <div className="flex items-center justify-between text-xs pt-1" style={{ color: 'var(--text-secondary)' }}>
+                <div
+                  className="flex items-center justify-between text-xs pt-1"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
                   <span>
-                    实时监测按键：
+                    最近一次按键
                     <strong className="ml-1" style={{ color: 'var(--text-primary)' }}>
-                      {getPitchInfo(lastMidiNote.midi).displayName} ({getPitchInfo(lastMidiNote.midi).solfege})
+                      {getPitchInfo(lastMidiNote.midi).displayName} ({getPitchInfo(lastMidiNote.midi).solfege}
+                      )
                     </strong>
                   </span>
                   <span>力度 {Math.round(lastMidiNote.velocity * 100)}%</span>
@@ -181,7 +209,8 @@ export const MidiModal: React.FC<MidiModalProps> = ({
                     : '浏览器已开启 Web MIDI 支持，但暂未检测到接入的电钢琴。'}
               </p>
               <p>
-                <strong>接线方法：</strong>用一根十几元的 <strong>USB-B（打印方口）转 USB-A / Type-C 线</strong>，把电钢琴背后的 USB TO HOST 接口直连到电脑，打开电钢电源即会自动识别（支持 Yamaha / Roland / Kawai / Casio 全系，同时支持延音踏板）。
+                用支持数据传输的线缆连接琴上的 USB TO HOST 接口和电脑，打开电钢琴电源。接口类型和 MIDI
+                模式请以琴的说明书为准。
               </p>
             </div>
           )}
@@ -194,29 +223,36 @@ export const MidiModal: React.FC<MidiModalProps> = ({
         >
           <div className="flex items-center gap-1.5 text-sm font-semibold">
             <Info className="w-4 h-4" style={{ color: 'var(--accent-rh)' }} />
-            <span>还没买琴？用笔记本电脑键盘直接双手弹！</span>
+            <span>电脑键位对照</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            <div className="p-2.5 rounded-lg" style={{ backgroundColor: 'var(--accent-rh-soft)' }}>
-              <div className="font-semibold mb-1" style={{ color: 'var(--accent-rh)' }}>
-                右手高音区（中央 C4 起）
-              </div>
-              <p>白键：<code className="font-mono font-bold">Q W E R T Y U I O P</code></p>
-              <p>黑键：<code className="font-mono font-bold">2 3 5 6 7 9 0</code></p>
-            </div>
-            <div className="p-2.5 rounded-lg" style={{ backgroundColor: 'var(--accent-lh-soft)' }}>
-              <div className="font-semibold mb-1" style={{ color: 'var(--accent-lh)' }}>
-                左手低音区（C3 – B3）
-              </div>
-              <p>白键：<code className="font-mono font-bold">Z X C V B N M</code></p>
-              <p>黑键：<code className="font-mono font-bold">S D G H J</code></p>
-            </div>
-          </div>
-          <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            按住 <code className="font-mono">Shift</code> 可模拟踩下延音踏板；在工作台内按 <code className="font-mono">Space</code> 播放/暂停。
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Q 对应中央 C，Z 低一个八度，I 高一个八度。练曲时按住 Shift 模拟延音踏板，按空格播放或暂停。
           </p>
+          {keyRows.map(([from, to]) => (
+            <div key={from} className="grid grid-cols-6 sm:grid-cols-12 gap-1">
+              {Array.from({ length: to - from + 1 }, (_, i) => from + i).map((midi) => (
+                <div
+                  key={midi}
+                  className="text-center rounded-md py-1"
+                  style={{
+                    background: isBlackKey(midi)
+                      ? '#263531'
+                      : midi === 60
+                        ? '#12644e'
+                        : 'var(--bg-surface-soft)',
+                    color: isBlackKey(midi) || midi === 60 ? '#fff' : 'var(--text-primary)',
+                  }}
+                >
+                  <kbd className="block text-sm font-semibold">{getLaptopKeyForMidi(midi)}</kbd>
+                  <span className="block text-[10px] leading-tight opacity-80">
+                    {getPitchInfo(midi).displayName}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ))}
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

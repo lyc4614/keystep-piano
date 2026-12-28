@@ -1,36 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import {
-  BookOpen,
-  Cable,
-  Compass,
-  Gauge,
-  LayoutDashboard,
-  Library,
-  Moon,
-  Piano,
-  Sun,
-  Zap,
-} from 'lucide-react'
-import type {
-  AppTab,
-  DrillTab,
-  GuideLevel,
-  TonePreset,
-  UserProgress,
-} from './types/music'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AudioLines, Cable, CircleGauge, LibraryBig, Moon, Piano, Sun, BookOpen, House } from 'lucide-react'
+import type { AppTab, DrillTab, PracticePreset, PracticeSession, UserProgress } from './types/music'
 import { getSongById } from './data/repertoire'
-import { getTodayKey } from './lib/musicTheory'
 import { pianoAudio } from './lib/pianoAudio'
+import { midiManager, type MidiDeviceInfo, type MidiSupportStatus } from './lib/midiManager'
 import {
-  midiManager,
-  type MidiDeviceInfo,
-  type MidiSupportStatus,
-} from './lib/midiManager'
-import {
+  addTime,
   createDefaultProgress,
   loadProgress,
+  mark,
+  recordSong,
   saveProgress,
+  parseProgress,
+  PROGRESS_KEY,
 } from './lib/storage'
+import { clock } from './lib/plan'
 import { DashboardView } from './components/DashboardView'
 import { RoadmapView } from './components/RoadmapView'
 import { PracticeStudio } from './components/PracticeStudio'
@@ -38,509 +22,351 @@ import { DrillsView } from './components/DrillsView'
 import { RepertoireView } from './components/RepertoireView'
 import { MidiModal } from './components/MidiModal'
 import { MetronomePopover } from './components/MetronomePopover'
+import './shell.css'
+
+const nav = [
+  ['dashboard', '今日练琴', '今日', House],
+  ['roadmap', '学习路线', '课程', BookOpen],
+  ['studio', '跟弹练习', '跟弹', Piano],
+  ['drills', '专项训练', '专项', AudioLines],
+  ['repertoire', '分级曲库', '曲库', LibraryBig],
+] as const
 
 export function App() {
-  const [progress, setProgress] = useState<UserProgress>(() => loadProgress())
-  const [activeTab, setActiveTab] = useState<AppTab>('dashboard')
-  const [targetLessonId, setTargetLessonId] = useState<string | null>(null)
-  const [targetDrillTab, setTargetDrillTab] = useState<DrillTab>('sight')
-  const [standMode, setStandMode] = useState(false)
-  const [midiModalOpen, setMidiModalOpen] = useState(false)
-  const [metronomeOpen, setMetronomeOpen] = useState(false)
+  const [progress, setProgress] = useState(loadProgress)
+  const [activeTab, setTab] = useState<AppTab>('dashboard')
+  const [lesson, setLesson] = useState<string | null>(null)
+  const [drill, setDrill] = useState<DrillTab>('sight')
+  const [preset, setPreset] = useState<PracticePreset>()
+  const [standMode, setStand] = useState(false)
+  const [midiOpen, setMidiOpen] = useState(false)
+  const [metronome, setMetronome] = useState(false)
+  const [status, setStatus] = useState<MidiSupportStatus>('idle')
+  const [devices, setDevices] = useState<MidiDeviceInfo[]>([])
+  const [lastNote, setLastNote] = useState<{ midi: number; velocity: number } | null>(null)
+  const [saved, setSaved] = useState(true)
+  const [running, setRunning] = useState(false)
+  const [elapsed, setElapsed] = useState(0)
+  const timerTicks = useRef(0)
+  const readTimer = useCallback(() => timerTicks.current, [])
+  const synced = useRef<UserProgress | null>(null)
 
-  // Global MIDI state
-  const [midiStatus, setMidiStatus] = useState<MidiSupportStatus>('idle')
-  const [midiDevices, setMidiDevices] = useState<MidiDeviceInfo[]>([])
-  const [lastMidiNote, setLastMidiNote] = useState<{
-    midi: number
-    velocity: number
-  } | null>(null)
-
-  // Practice session timer
-  const [timerRunning, setTimerRunning] = useState(false)
-  const [timerSeconds, setTimerSeconds] = useState(0)
-
-  // Apply theme & piano tone preset
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', progress.theme)
+    document.documentElement.dataset.theme = progress.theme
+  }, [progress.theme])
+  useEffect(() => {
     pianoAudio.setPreset(progress.tonePreset)
-    saveProgress(progress)
-  }, [progress])
+  }, [progress.tonePreset])
+  useEffect(() => {
+    const success = synced.current === progress || saveProgress(progress)
+    if (success !== saved) queueMicrotask(() => setSaved(success))
+  }, [progress, saved])
 
-  // Silently check Web MIDI availability (never ambushes first-time visitors with a permission popup)
+  useEffect(() => {
+    // Stop this tab's clock before it can overwrite a newer save in another tab.
+    const sync = (event: StorageEvent) => {
+      if (event.key !== PROGRESS_KEY || !event.newValue) return
+      try {
+        if (localStorage.getItem(PROGRESS_KEY) !== event.newValue) return
+        const latest = parseProgress(event.newValue)
+        synced.current = latest
+        setRunning(false)
+        setProgress(latest)
+      } catch {
+        /* Keep the open session if the remote copy cannot be read. */
+      }
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+
   useEffect(() => {
     void midiManager.probeSilently()
-    return midiManager.subscribe({
-      onDevicesChange: (devices, status) => {
-        setMidiDevices(devices)
-        setMidiStatus(status)
+    const unsub = midiManager.subscribe({
+      onDevicesChange: (list, state) => {
+        setDevices(list)
+        setStatus(state)
       },
       onNoteOn: (midi, velocity) => {
         pianoAudio.noteOn(midi, velocity)
-        setLastMidiNote({ midi, velocity })
+        setLastNote({ midi, velocity })
       },
-      onNoteOff: (midi) => {
-        pianoAudio.noteOff(midi)
-      },
-      onSustain: (active) => {
-        pianoAudio.setSustain(active)
-      },
+      onNoteOff: (midi) => pianoAudio.noteOff(midi),
+      onSustain: (active) => pianoAudio.setSustain(active),
     })
+    const blur = () => pianoAudio.stopAll()
+    window.addEventListener('blur', blur)
+    return () => {
+      unsub()
+      window.removeEventListener('blur', blur)
+    }
   }, [])
-
-  // Practice Timer tick & minute persistence
   useEffect(() => {
-    if (!timerRunning) return
+    const dismiss = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMidiOpen(false)
+        setMetronome(false)
+        setStand(false)
+      }
+      if (midiOpen) e.stopImmediatePropagation()
+    }
+    window.addEventListener('keydown', dismiss, true)
+    return () => window.removeEventListener('keydown', dismiss, true)
+  }, [midiOpen])
+  useEffect(() => {
+    if (!running) return
     const id = window.setInterval(() => {
-      setTimerSeconds((prev) => {
-        const next = prev + 1
-        if (next % 60 === 0) {
-          const today = getTodayKey()
-          setProgress((p) => ({
-            ...p,
-            dailyMinutesByDate: {
-              ...p.dailyMinutesByDate,
-              [today]: (p.dailyMinutesByDate[today] || 0) + 1,
-            },
-          }))
-        }
-        return next
-      })
+      timerTicks.current++
+      setElapsed((t) => t + 1)
+      setProgress((p) => addTime(p, 1))
     }, 1000)
     return () => window.clearInterval(id)
-  }, [timerRunning])
+  }, [running])
 
-  const markDailyTask = useCallback((task: 'drill' | 'lesson' | 'song') => {
-    const today = getTodayKey()
+  function navigate(tab: AppTab) {
+    if (tab !== activeTab) pianoAudio.stopAll()
+    setStand(false)
+    setMetronome(false)
+    setTab(tab)
+    window.scrollTo(0, 0)
+  }
+  function openSong(id: string, next?: PracticePreset) {
+    setPreset(next)
+    setProgress((p) => ({ ...p, activeSongId: id }))
+    navigate('studio')
+  }
+  function openDrill(tab: DrillTab) {
+    setDrill(tab)
+    navigate('drills')
+  }
+  function openLesson(id: string | null) {
+    setLesson(id)
+    navigate('roadmap')
+  }
+  function restore(p: UserProgress) {
+    setRunning(false)
+    setElapsed(0)
+    setProgress(p)
+    setPreset(undefined)
+    setLesson(null)
+  }
+
+  const onSession = useCallback((s: PracticeSession, manualSeconds: number) => {
+    const seconds = Math.max(0, s.durationSec - manualSeconds)
+    setProgress((p) => recordSong(p, s, seconds))
+  }, [])
+  const onSight = useCallback((midi: number, correct: boolean, ms: number, streak: number) => {
     setProgress((p) => {
-      const cur = p.dailyChecklistByDate[today] || {
-        drill: false,
-        lesson: false,
-        song: false,
-      }
-      if (cur[task]) return p
-      return {
+      const s = p.sightReadingStats
+      const weight = Math.min(s.total, 20)
+      const c = Math.max(0, (s.mistakeCounts[midi] || 0) + (correct ? -1 : 1))
+      const result = {
         ...p,
-        dailyChecklistByDate: {
-          ...p.dailyChecklistByDate,
-          [today]: { ...cur, [task]: true },
+        sightReadingStats: {
+          total: s.total + 1,
+          correct: s.correct + Number(correct),
+          avgReactionMs: Math.round((s.avgReactionMs * weight + ms) / (weight + 1)),
+          bestStreak: Math.max(streak, s.bestStreak),
+          mistakeCounts: { ...s.mistakeCounts, [midi]: c },
         },
       }
+      return mark(result, 'drill')
     })
   }, [])
-
-  const handleToggleLessonComplete = useCallback(
-    (lessonId: string) => {
-      setProgress((p) => {
-        const exists = p.completedLessonIds.includes(lessonId)
-        const nextIds = exists
-          ? p.completedLessonIds.filter((id) => id !== lessonId)
-          : [...p.completedLessonIds, lessonId]
-        return { ...p, completedLessonIds: nextIds }
-      })
-      markDailyTask('lesson')
-    },
-    [markDailyTask]
-  )
-
-  const handleRecordSongSession = useCallback(
-    (songId: string, accuracy: number) => {
-      const today = getTodayKey()
-      setProgress((p) => {
-        const prev = p.songStats[songId]
-        const bestAccuracy = Math.max(prev?.bestAccuracy || 0, accuracy)
-        return {
+  const onRhythm = useCallback((id: string, score: number) => {
+    setProgress((p) =>
+      mark(
+        {
           ...p,
-          songStats: {
-            ...p.songStats,
-            [songId]: {
-              bestAccuracy,
-              sessions: (prev?.sessions || 0) + 1,
-              lastPlayedAt: today,
-              mastered: bestAccuracy >= 88,
-            },
-          },
-          dailyMinutesByDate: {
-            ...p.dailyMinutesByDate,
-            [today]: Math.max(1, p.dailyMinutesByDate[today] || 0),
-          },
-        }
-      })
-      markDailyTask('song')
-    },
-    [markDailyTask]
-  )
-
-  const handleRecordSightResult = useCallback(
-    (midi: number, correct: boolean, reactionMs: number, streak: number) => {
-      setProgress((p) => {
-        const s = p.sightReadingStats
-        const total = s.total + 1
-        const nextCorrect = s.correct + (correct ? 1 : 0)
-        const avgReactionMs =
-          s.total === 0
-            ? reactionMs
-            : Math.round((s.avgReactionMs * Math.min(s.total, 20) + reactionMs) / (Math.min(s.total, 20) + 1))
-        const mistakeCounts = { ...s.mistakeCounts }
-        if (!correct) {
-          mistakeCounts[midi] = (mistakeCounts[midi] || 0) + 1
-        } else if (mistakeCounts[midi] && mistakeCounts[midi] > 0) {
-          mistakeCounts[midi] = Math.max(0, mistakeCounts[midi] - 1)
-        }
-        return {
+          rhythmBestScores: { ...p.rhythmBestScores, [id]: Math.max(p.rhythmBestScores[id] || 0, score) },
+        },
+        'drill'
+      )
+    )
+  }, [])
+  const onChord = useCallback((correct: boolean) => {
+    setProgress((p) =>
+      mark(
+        {
           ...p,
-          sightReadingStats: {
-            total,
-            correct: nextCorrect,
-            avgReactionMs,
-            bestStreak: Math.max(s.bestStreak, streak),
-            mistakeCounts,
+          chordQuizStats: {
+            total: p.chordQuizStats.total + 1,
+            correct: p.chordQuizStats.correct + Number(correct),
           },
-        }
-      })
-      markDailyTask('drill')
-    },
-    [markDailyTask]
-  )
-
-  const handleRecordRhythmScore = useCallback(
-    (patternId: string, score: number) => {
-      setProgress((p) => ({
-        ...p,
-        rhythmBestScores: {
-          ...p.rhythmBestScores,
-          [patternId]: Math.max(p.rhythmBestScores[patternId] || 0, score),
         },
-      }))
-      markDailyTask('drill')
-    },
-    [markDailyTask]
-  )
-
-  const handleRecordChordQuiz = useCallback(
-    (correct: boolean) => {
-      setProgress((p) => ({
-        ...p,
-        chordQuizStats: {
-          total: p.chordQuizStats.total + 1,
-          correct: p.chordQuizStats.correct + (correct ? 1 : 0),
-        },
-      }))
-      markDailyTask('drill')
-    },
-    [markDailyTask]
-  )
-
-  const handleOpenSong = useCallback((songId: string) => {
-    setProgress((p) => ({ ...p, activeSongId: songId }))
-    setActiveTab('studio')
+        'drill'
+      )
+    )
   }, [])
-
-  const handleOpenLesson = useCallback((lessonId: string) => {
-    setTargetLessonId(lessonId)
-    setActiveTab('roadmap')
+  const onTransfer = useCallback((correct: number, total: number) => {
+    const at = new Date().toISOString()
+    setProgress((p) =>
+      mark({ ...p, transfers: [{ correct, total, at }, ...p.transfers].slice(0, 100) }, 'drill')
+    )
   }, [])
-
-  const handleOpenDrill = useCallback((drill: DrillTab) => {
-    setTargetDrillTab(drill)
-    setActiveTab('drills')
-  }, [])
-
-  const handleExportProgress = () => {
-    const blob = new Blob([JSON.stringify(progress, null, 2)], {
-      type: 'application/json',
-    })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `keystep-piano-backup-${getTodayKey()}.json`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  const handleResetProgress = () => {
-    if (window.confirm('确定清空本地学习记录并重新开始吗？')) {
-      const fresh = createDefaultProgress()
-      setProgress(fresh)
-      setTimerSeconds(0)
-      setTimerRunning(false)
-    }
-  }
-
-  const activeSong = getSongById(progress.activeSongId)
-
-  const navItems: { id: AppTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'dashboard', label: '今日练琴', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'roadmap', label: '学习路线', icon: <Compass className="w-4 h-4" /> },
-    { id: 'studio', label: '跟弹工作台', icon: <Piano className="w-4 h-4" /> },
-    { id: 'drills', label: '专项训练', icon: <Zap className="w-4 h-4" /> },
-    { id: 'repertoire', label: '分级曲库', icon: <Library className="w-4 h-4" /> },
-  ]
-
-  const isStandActive = standMode && activeTab === 'studio'
-
+  const isStand = activeTab === 'studio' && standMode
+  const night = progress.theme === 'night'
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Top Navigation Bar (Hidden in Music Stand Mode for maximum sheet visibility) */}
-      {!isStandActive && (
-        <header
-          className="sticky top-0 z-30 border-b backdrop-blur-md"
-          style={{
-            backgroundColor:
-              progress.theme === 'ivory'
-                ? 'rgba(248, 245, 239, 0.88)'
-                : 'rgba(20, 21, 24, 0.88)',
-            borderColor: 'var(--border-subtle)',
-          }}
-        >
-          <div className="max-w-7xl mx-auto px-4 h-15 flex items-center justify-between gap-3">
-            {/* Brand */}
-            <button
-              type="button"
-              onClick={() => setActiveTab('dashboard')}
-              className="flex items-center gap-2.5 cursor-pointer shrink-0"
-            >
-              <div
-                className="w-8 h-8 rounded-xl flex items-center justify-center text-white shadow-xs"
-                style={{ backgroundColor: 'var(--accent-rh)' }}
-              >
-                <BookOpen className="w-4 h-4" />
-              </div>
-              <div className="text-left leading-tight">
-                <div className="text-sm font-bold tracking-tight">拾键 KeyStep</div>
-                <div className="text-[10px] hidden sm:block" style={{ color: 'var(--text-muted)' }}>
-                  零基础钢琴五线谱自学
-                </div>
-              </div>
+    <>
+      {!isStand && (
+        <header className="ks-bar">
+          <div className="ks-wrap ks-top">
+            <button className="ks-brand" onClick={() => navigate('dashboard')} aria-label="拾键 KeyStep 首页">
+              <img src="./favicon.svg" alt="" width={36} height={36} />
+              <b>拾键</b>
+              <span>KeyStep</span>
             </button>
-
-            {/* Primary Nav */}
-            <nav className="hidden md:flex items-center gap-1 p-1 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
-              {navItems.map((item) => {
-                const active = activeTab === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      if (item.id === 'roadmap') setTargetLessonId(null)
-                      setActiveTab(item.id)
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer"
-                    style={{
-                      backgroundColor: active ? 'var(--accent-rh-soft)' : 'transparent',
-                      color: active ? 'var(--accent-rh)' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {item.icon}
-                    {item.label}
-                  </button>
-                )
-              })}
+            <nav aria-label="主导航">
+              {nav.map(([id, title, short, Icon]) => (
+                <button
+                  key={id}
+                  aria-label={title}
+                  aria-current={activeTab === id ? 'page' : undefined}
+                  onClick={() => {
+                    if (id === 'roadmap') setLesson(null)
+                    if (id === 'studio' && activeTab !== 'studio') setPreset(undefined)
+                    navigate(id)
+                  }}
+                >
+                  <Icon size={17} />
+                  <span>{title}</span>
+                  <small>{short}</small>
+                </button>
+              ))}
             </nav>
-
-            {/* Utility Controls */}
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="ks-tools">
+              {running && (
+                <button onClick={() => setRunning(false)} title="暂停计时" className="ks-live">
+                  {clock(elapsed)}
+                </button>
+              )}
               <button
-                type="button"
-                onClick={() => setMidiModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer"
-                style={{
-                  borderColor:
-                    midiDevices.length > 0 ? 'var(--accent-ok)' : 'var(--border-subtle)',
-                  backgroundColor:
-                    midiDevices.length > 0 ? 'var(--accent-ok-soft)' : 'var(--bg-surface)',
-                  color:
-                    midiDevices.length > 0 ? 'var(--accent-ok)' : 'var(--text-secondary)',
+                className="ks-connect"
+                title="MIDI 与音色"
+                aria-label="MIDI 与音色"
+                onClick={() => {
+                  setMidiOpen(true)
+                  setMetronome(false)
                 }}
               >
-                <Cable className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">
-                  {midiDevices.length > 0 ? midiDevices[0].name.slice(0, 14) : 'MIDI / 音色'}
-                </span>
+                <Cable size={17} />
+                <span>{devices.length ? '已连接' : 'MIDI'}</span>
+                {devices.length > 0 && <i />}
               </button>
-
               <button
-                type="button"
-                onClick={() => setMetronomeOpen((v) => !v)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer"
-                style={{
-                  borderColor: metronomeOpen ? 'var(--accent-lh)' : 'var(--border-subtle)',
-                  backgroundColor: metronomeOpen ? 'var(--accent-lh-soft)' : 'var(--bg-surface)',
-                  color: metronomeOpen ? 'var(--accent-lh)' : 'var(--text-secondary)',
-                }}
                 title="独立节拍器"
+                aria-label="独立节拍器"
+                aria-expanded={metronome}
+                onClick={() => setMetronome((v) => !v)}
               >
-                <Gauge className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">节拍器</span>
+                <CircleGauge size={19} />
               </button>
-
               <button
-                type="button"
-                onClick={() =>
-                  setProgress((p) => ({
-                    ...p,
-                    theme: p.theme === 'ivory' ? 'night' : 'ivory',
-                  }))
-                }
-                className="p-2 rounded-xl border cursor-pointer"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-surface)',
-                  color: 'var(--text-secondary)',
-                }}
-                title={progress.theme === 'ivory' ? '切换深夜琴房深色模式' : '切换象牙乐谱暖白模式'}
+                title={night ? '切换浅色' : '切换深色'}
+                aria-label={night ? '切换浅色' : '切换深色'}
+                onClick={() => setProgress((p) => ({ ...p, theme: night ? 'ivory' : 'night' }))}
               >
-                {progress.theme === 'ivory' ? (
-                  <Moon className="w-4 h-4" />
-                ) : (
-                  <Sun className="w-4 h-4" />
-                )}
+                {night ? <Sun size={18} /> : <Moon size={18} />}
               </button>
             </div>
           </div>
-
-          {/* Mobile / Tablet Compact Nav Strip */}
-          <div
-            className="md:hidden flex items-center justify-around border-t px-2 py-1.5 overflow-x-auto"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            {navItems.map((item) => {
-              const active = activeTab === item.id
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    if (item.id === 'roadmap') setTargetLessonId(null)
-                    setActiveTab(item.id)
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer"
-                  style={{
-                    backgroundColor: active ? 'var(--accent-rh-soft)' : 'transparent',
-                    color: active ? 'var(--accent-rh)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {item.icon}
-                  {item.label}
-                </button>
-              )
-            })}
-          </div>
         </header>
       )}
-
-      {/* Main Content Workspace */}
-      <main
-        className={`flex-1 w-full mx-auto px-4 ${
-          isStandActive ? 'max-w-[1440px] py-3' : 'max-w-7xl py-6'
-        }`}
-      >
+      {!saved && (
+        <div role="alert" className="ks-warning">
+          无法保存到浏览器，请在今日练琴页导出备份。
+        </div>
+      )}
+      <main className={isStand ? 'ks-stand' : 'ks-wrap ks-main ks-' + activeTab}>
         {activeTab === 'dashboard' && (
           <DashboardView
             progress={progress}
-            timerRunning={timerRunning}
-            timerSeconds={timerSeconds}
-            onToggleTimer={() => setTimerRunning((r) => !r)}
-            onAddManualMinutes={(mins) => {
-              const today = getTodayKey()
-              setProgress((p) => ({
-                ...p,
-                dailyMinutesByDate: {
-                  ...p.dailyMinutesByDate,
-                  [today]: (p.dailyMinutesByDate[today] || 0) + mins,
-                },
-              }))
-            }}
-            onOpenLesson={handleOpenLesson}
-            onOpenSong={handleOpenSong}
-            onOpenDrill={handleOpenDrill}
-            onOpenMidiModal={() => setMidiModalOpen(true)}
-            onDismissIntroBanner={() =>
-              setProgress((p) => ({ ...p, hideIntroBanner: true }))
-            }
-            onExportProgress={handleExportProgress}
-            onResetProgress={handleResetProgress}
-            midiConnectedCount={midiDevices.length}
+            running={running}
+            elapsed={elapsed}
+            toggleTimer={() => setRunning((v) => !v)}
+            addMinutes={() => setProgress((p) => addTime(p, 300))}
+            onGoal={(goal) => setProgress((p) => ({ ...p, goal }))}
+            onOpenSong={openSong}
+            onOpenLesson={openLesson}
+            onOpenDrill={openDrill}
+            onRestore={restore}
+            onReset={() => restore(createDefaultProgress())}
+            onLibrary={() => navigate('repertoire')}
           />
         )}
-
         {activeTab === 'roadmap' && (
           <RoadmapView
             completedLessonIds={progress.completedLessonIds}
-            selectedLessonId={targetLessonId}
-            onSelectLesson={setTargetLessonId}
-            onToggleLessonComplete={handleToggleLessonComplete}
-            onOpenSong={handleOpenSong}
-            onOpenDrill={handleOpenDrill}
+            selectedLessonId={lesson}
+            onSelectLesson={setLesson}
+            onToggleLessonComplete={(id) =>
+              setProgress((p) =>
+                p.completedLessonIds.includes(id)
+                  ? { ...p, completedLessonIds: p.completedLessonIds.filter((i) => i !== id) }
+                  : mark({ ...p, completedLessonIds: [...p.completedLessonIds, id] }, 'lesson')
+              )
+            }
+            onOpenSong={openSong}
+            onOpenDrill={openDrill}
           />
         )}
-
         {activeTab === 'studio' && (
           <PracticeStudio
-            song={activeSong}
-            onSelectSong={(id) =>
+            key={progress.activeSongId}
+            song={getSongById(progress.activeSongId)}
+            preset={preset}
+            onSelectSong={(id) => {
+              setPreset(undefined)
               setProgress((p) => ({ ...p, activeSongId: id }))
-            }
+            }}
             guideLevel={progress.guideLevel}
-            onGuideLevelChange={(level: GuideLevel) =>
-              setProgress((p) => ({ ...p, guideLevel: level }))
-            }
+            onGuideLevelChange={(guideLevel) => setProgress((p) => ({ ...p, guideLevel }))}
             standMode={standMode}
-            onToggleStandMode={() => setStandMode((s) => !s)}
-            onRecordSongSession={handleRecordSongSession}
-            midiConnectedCount={midiDevices.length}
+            onToggleStandMode={() => setStand((v) => !v)}
+            onRecordSongSession={onSession}
+            readTimer={readTimer}
+            onOpenTransfer={() => openDrill('transfer')}
+            midiConnectedCount={devices.length}
+            blocked={midiOpen}
           />
         )}
-
         {activeTab === 'drills' && (
           <DrillsView
-            initialTab={targetDrillTab}
+            initialTab={drill}
             progress={progress}
-            onRecordSightResult={handleRecordSightResult}
-            onRecordRhythmScore={handleRecordRhythmScore}
-            onRecordChordQuiz={handleRecordChordQuiz}
+            onRecordSightResult={onSight}
+            onRecordRhythmScore={onRhythm}
+            onRecordChordQuiz={onChord}
+            onRecordTransfer={onTransfer}
           />
         )}
-
         {activeTab === 'repertoire' && (
           <RepertoireView
             progress={progress}
-            onOpenSong={handleOpenSong}
-            onToggleFavorite={(songId) =>
-              setProgress((p) => {
-                const exists = p.favoriteSongIds.includes(songId)
-                return {
-                  ...p,
-                  favoriteSongIds: exists
-                    ? p.favoriteSongIds.filter((id) => id !== songId)
-                    : [...p.favoriteSongIds, songId],
-                }
-              })
+            onOpenSong={openSong}
+            onToggleFavorite={(id) =>
+              setProgress((p) => ({
+                ...p,
+                favoriteSongIds: p.favoriteSongIds.includes(id)
+                  ? p.favoriteSongIds.filter((s) => s !== id)
+                  : [...p.favoriteSongIds, id],
+              }))
             }
           />
         )}
       </main>
-
-      {/* Modals & Popovers */}
       <MidiModal
-        open={midiModalOpen}
-        onClose={() => setMidiModalOpen(false)}
-        midiStatus={midiStatus}
-        midiDevices={midiDevices}
-        lastMidiNote={lastMidiNote}
+        open={midiOpen}
+        onClose={() => setMidiOpen(false)}
+        midiStatus={status}
+        midiDevices={devices}
+        lastMidiNote={lastNote}
         onRetryMidi={() => void midiManager.retry()}
         tonePreset={progress.tonePreset}
-        onTonePresetChange={(preset: TonePreset) =>
-          setProgress((p) => ({ ...p, tonePreset: preset }))
-        }
+        onTonePresetChange={(tonePreset) => setProgress((p) => ({ ...p, tonePreset }))}
       />
-
-      <MetronomePopover
-        open={metronomeOpen}
-        onClose={() => setMetronomeOpen(false)}
-      />
-    </div>
+      {metronome && <MetronomePopover onClose={() => setMetronome(false)} />}
+    </>
   )
 }
 

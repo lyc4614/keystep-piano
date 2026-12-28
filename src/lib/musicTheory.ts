@@ -62,17 +62,12 @@ export interface PitchInfo {
   diatonicStep: number // C4 = 28, E4 = 30, G4 = 32, F3 = 24
 }
 
-export function getPitchInfo(
-  midi: number,
-  accidentalPref: 'sharp' | 'flat' = 'sharp'
-): PitchInfo {
+export function getPitchInfo(midi: number, accidentalPref: 'sharp' | 'flat' = 'sharp'): PitchInfo {
   const pc = ((midi % 12) + 12) % 12
   const octave = Math.floor(midi / 12) - 1
-  const entry =
-    accidentalPref === 'flat' ? PITCH_CLASS_FLAT[pc] : PITCH_CLASS_SHARP[pc]
+  const entry = accidentalPref === 'flat' ? PITCH_CLASS_FLAT[pc] : PITCH_CLASS_SHARP[pc]
   const letter = NOTE_LETTERS[entry.letter]
-  const accSymbol =
-    entry.accidental === '#' ? '♯' : entry.accidental === 'b' ? '♭' : ''
+  const accSymbol = entry.accidental === '#' ? '♯' : entry.accidental === 'b' ? '♭' : ''
 
   return {
     midi,
@@ -101,10 +96,19 @@ export function isLandmarkMidi(midi: number, clef: Clef): { isLandmark: boolean;
 
 /**
  * Laptop QWERTY piano mapping:
- * Bottom row (Z-M + S D G H J) -> Left hand / Lower octave (baseMidi, default C3 = 48)
- * Upper row (Q-P + 2 3 5 6 7 9 0) -> Right hand / Upper octave (baseMidi + 12, default C4 = 60)
+ * The original two rows stay anchored at Z = C3 and Q = C4.
+ * Extra notes are fixed keys so changing songs never transposes a familiar key.
  */
 export const LAPTOP_KEY_OFFSETS: Record<string, number> = {
+  // E2–B2, including the low roots in the first two-hand arrangement.
+  a: -8,
+  f: -7,
+  '4': -6,
+  k: -5,
+  '8': -4,
+  l: -3,
+  '1': -2,
+  ';': -1,
   // Lower octave (C3 - B3 by default)
   z: 0,
   s: 1,
@@ -136,6 +140,29 @@ export const LAPTOP_KEY_OFFSETS: Record<string, number> = {
   o: 26,
   '0': 27,
   p: 28,
+  '[': 29,
+  '-': 30,
+  ']': 31,
+  '=': 32,
+  '\\': 33,
+}
+
+const punctuationKeys: Record<string, string> = {
+  Semicolon: ';',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Minus: '-',
+  Equal: '=',
+}
+
+/** Use physical positions even with Shift held (pedal) or a Chinese keyboard layout. */
+export function getLaptopKey(event: Pick<KeyboardEvent, 'key' | 'code'>): string {
+  const { code, key } = event
+  const value = /^(Key[A-Z]|Digit[0-9])$/.test(code)
+    ? code.slice(-1).toLowerCase()
+    : (punctuationKeys[code] ?? key.toLowerCase())
+  return Object.hasOwn(LAPTOP_KEY_OFFSETS, value) ? value : ''
 }
 
 export function getLaptopKeyForMidi(midi: number, baseMidi = 48): string | undefined {

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react'
 import type { Clef, GuideLevel, HandFilter, NoteEvent } from '../types/music'
 import { getPitchInfo, isLandmarkMidi } from '../lib/musicTheory'
+import { staffRests, writtenAccidentals, type StaffRest } from '../lib/notation'
 
 interface GrandStaffProps {
   notes: NoteEvent[]
@@ -56,17 +57,21 @@ const BASS_SHARP_STEPS = [24, 21, 25, 22, 19, 23, 20] // F3 C3 G3 D3 A2 E3 B2
 const TREBLE_FLAT_STEPS = [34, 37, 33, 36, 32, 35, 31] // B4 E5 A4 D5 G4 C5 F4
 const BASS_FLAT_STEPS = [20, 23, 19, 22, 18, 21, 17] // B2 E3 A2 D3 G2 C3 F2
 
-const SHARP_ORDER_LETTERS = ['F', 'C', 'G', 'D', 'A', 'E', 'B']
-const FLAT_ORDER_LETTERS = ['B', 'E', 'A', 'D', 'G', 'C', 'F']
-
-function isAccidentalInKeySig(letter: string, accidental: '' | '#' | 'b', keySigSharps: number): boolean {
-  if (keySigSharps > 0 && accidental === '#') {
-    return SHARP_ORDER_LETTERS.slice(0, keySigSharps).includes(letter)
+function Rest({ rest, x, top }: { rest: StaffRest; x: number; top: number }) {
+  if (rest.fullMeasure || rest.duration === 2) {
+    return <rect x={x - 6} y={top + (rest.fullMeasure ? 11 : 17)} width={12} height={5} />
   }
-  if (keySigSharps < 0 && accidental === 'b') {
-    return FLAT_ORDER_LETTERS.slice(0, Math.abs(keySigSharps)).includes(letter)
-  }
-  return false
+  return rest.duration === 1 ? (
+    <path
+      transform={`translate(${x} ${top + 22})`}
+      d="M -3 -16 L 5 -6 L 0 0 L 5 7 Q -5 3 0 14 Q -10 5 1 4 L -5 -2 L 1 -8 Z"
+    />
+  ) : (
+    <g transform={`translate(${x} ${top + 22})`}>
+      <circle cx={-3} cy={-6} r={2.8} />
+      <path d="M -5 -5 Q 0 -1 4 -8 L -2 11" stroke="currentColor" strokeWidth="1.8" fill="none" />
+    </g>
+  )
 }
 
 export const GrandStaff: React.FC<GrandStaffProps> = ({
@@ -81,30 +86,43 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
   handFilter = 'both',
   loopRange = null,
   compact = false,
-  singleClef,
+  singleClef: requestedClef,
   onSeekBeat,
   onNoteClick,
   showSolfege = true,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const singleClef = useMemo(() => {
+    if (requestedClef || compact || !notes.length) return requestedClef
+    const first = notes[0].clef
+    return notes.every((note) => note.clef === first) ? first : undefined
+  }, [requestedClef, compact, notes])
   const beatsPerMeasure = timeSignature[0]
+  const signs = useMemo(
+    () => writtenAccidentals(notes, beatsPerMeasure, keySigSharps),
+    [notes, beatsPerMeasure, keySigSharps]
+  )
+  const rests = useMemo(() => {
+    if (compact) return []
+    const clefs: Clef[] = singleClef ? [singleClef] : ['treble', 'bass']
+    return clefs.flatMap((clef) =>
+      staffRests(notes, clef, beatsPerMeasure, totalMeasures).map((rest) => ({ ...rest, clef }))
+    )
+  }, [notes, singleClef, compact, beatsPerMeasure, totalMeasures])
   const beatWidth = compact ? 58 : 70
   const measureWidth = beatsPerMeasure * beatWidth
   const keySigWidth = Math.abs(keySigSharps) * 11
   const contentStartX = HEADER_WIDTH + keySigWidth + 14
-  const totalWidth = Math.max(
-    compact ? 420 : 680,
-    contentStartX + totalMeasures * measureWidth + 36
-  )
-  const svgHeight = singleClef ? 158 : 306
+  const totalWidth = Math.max(compact ? 420 : 680, contentStartX + totalMeasures * measureWidth + 36)
+  const svgHeight = singleClef ? (compact ? 158 : 180) : 306
 
   const beatToX = (beat: number) => contentStartX + beat * beatWidth + 22
+  const playheadX = beatToX(currentBeat)
 
   // Smooth horizontal auto-scroll to keep the playhead visible
   useEffect(() => {
     const el = scrollContainerRef.current
     if (!el || compact) return
-    const playheadX = beatToX(currentBeat)
     const viewLeft = el.scrollLeft
     const viewRight = viewLeft + el.clientWidth
     const margin = Math.min(180, el.clientWidth * 0.25)
@@ -115,7 +133,7 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
         behavior: 'smooth',
       })
     }
-  }, [currentBeat, compact])
+  }, [playheadX, compact])
 
   // Group notes per (startBeat, clef) for chord-second offsets and collision-free combined labels
   const { noteOffsetMap, groupLabels } = useMemo(() => {
@@ -162,15 +180,12 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
         const p = getPitchInfo(n.midi, n.accidentalPref)
         return showSolfege ? p.solfege : p.displayName
       })
-      const fingers = sorted
-        .map((n) => n.finger)
-        .filter((f): f is number => f !== undefined)
+      const fingers = sorted.map((n) => n.finger).filter((f): f is number => f !== undefined)
 
       const first = sorted[0]
       const isMatched = sorted.every((n) => matchedNoteIds?.has(n.id))
       const isDimmed =
-        (handFilter === 'right' && first.hand === 'left') ||
-        (handFilter === 'left' && first.hand === 'right')
+        (handFilter === 'right' && first.hand === 'left') || (handFilter === 'left' && first.hand === 'right')
 
       labels.push({
         key,
@@ -269,7 +284,13 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
     const topY = singleClef ? SINGLE_TOP_Y : clef === 'treble' ? TREBLE_TOP_Y : BASS_TOP_Y
     const x = 68 + keySigWidth
     return (
-      <g fill="var(--staff-ink)" fontFamily="Georgia, serif" fontWeight="700" fontSize={18} textAnchor="middle">
+      <g
+        fill="var(--staff-ink)"
+        fontFamily="Georgia, serif"
+        fontWeight="700"
+        fontSize={18}
+        textAnchor="middle"
+      >
         <text x={x} y={topY + 18}>
           {timeSignature[0]}
         </text>
@@ -283,7 +304,7 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
   const handleSvgClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!onSeekBeat) return
     const rect = e.currentTarget.getBoundingClientRect()
-    const x = e.clientX - rect.left
+    const x = ((e.clientX - rect.left) * totalWidth) / rect.width
     if (x < contentStartX) return
     const rawBeat = (x - contentStartX - 22) / beatWidth
     const snapped = Math.max(0, Math.min(totalMeasures * beatsPerMeasure - 0.5, Math.round(rawBeat * 2) / 2))
@@ -302,6 +323,7 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
       <svg
         width={totalWidth}
         height={svgHeight}
+        style={compact && totalMeasures === 1 ? { maxWidth: '100%', height: 'auto' } : undefined}
         viewBox={`0 0 ${totalWidth} ${svgHeight}`}
         onClick={handleSvgClick}
         className={onSeekBeat ? 'cursor-pointer block' : 'block'}
@@ -407,13 +429,7 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
                 />
               )}
               {!isLast && (
-                <text
-                  x={x + 4}
-                  y={15}
-                  fontSize={10}
-                  fontWeight={600}
-                  fill="var(--text-muted)"
-                >
+                <text x={x + 4} y={15} fontSize={10} fontWeight={600} fill="var(--text-muted)">
                   {idx + 1}
                 </text>
               )}
@@ -422,23 +438,24 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
         })}
 
         {/* Pop Chord Symbols on dedicated second lane (y=32) */}
-        {chordMarkers.map(([beat, symbol]) => (
-          <text
-            key={`chord-${beat}`}
-            x={beatToX(beat)}
-            y={32}
-            textAnchor="middle"
-            fontSize={12.5}
-            fontWeight={700}
-            fill="var(--accent-lh)"
-          >
-            {symbol}
-          </text>
-        ))}
+        {(guideLevel === 'full' || compact) &&
+          chordMarkers.map(([beat, symbol]) => (
+            <text
+              key={`chord-${beat}`}
+              x={beatToX(beat)}
+              y={32}
+              textAnchor="middle"
+              fontSize={12.5}
+              fontWeight={700}
+              fill="var(--accent-lh)"
+            >
+              {symbol}
+            </text>
+          ))}
 
         {/* Gentle Phrase Hints below staff */}
-        {!singleClef &&
-          guideLevel !== 'pure' &&
+        {!compact &&
+          guideLevel === 'full' &&
           hintMarkers.map(([beat, hint]) => (
             <text
               key={`hint-${beat}`}
@@ -466,6 +483,21 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
           />
         )}
 
+        <g fill="var(--staff-ink)" color="var(--staff-ink)">
+          {rests.map((rest) => (
+            <Rest
+              key={`${rest.clef}-rest-${rest.startBeat}`}
+              rest={rest}
+              x={
+                rest.fullMeasure
+                  ? contentStartX + rest.startBeat * beatWidth + measureWidth / 2
+                  : beatToX(rest.startBeat)
+              }
+              top={rest.clef === 'treble' ? trebleTop : bassTop}
+            />
+          ))}
+        </g>
+
         {/* Notes */}
         {notes.map((note) => {
           if (singleClef && note.clef !== singleClef) return null
@@ -483,8 +515,7 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
             (handFilter === 'right' && note.hand === 'left') ||
             (handFilter === 'left' && note.hand === 'right')
 
-          let noteColor =
-            note.hand === 'right' ? 'var(--accent-rh)' : 'var(--accent-lh)'
+          let noteColor = note.hand === 'right' ? 'var(--accent-rh)' : 'var(--accent-lh)'
           if (isMatched) noteColor = 'var(--accent-ok)'
           if (guideLevel === 'pure' && !isActive && !isMatched) {
             noteColor = 'var(--staff-ink)'
@@ -503,9 +534,7 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
           const stemX = stemUp ? x + 5.6 : x - 5.6
           const stemY2 = stemUp ? y - stemHeight : y + stemHeight
 
-          const showAccidental =
-            pitch.accidental !== '' &&
-            !isAccidentalInKeySig(pitch.letter, pitch.accidental, keySigSharps)
+          const sign = signs.get(note.id)
 
           const landmark = isLandmarkMidi(note.midi, note.clef)
           const staffBottom = note.clef === 'treble' ? trebleBottom : bassBottom
@@ -524,15 +553,7 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
               className={onNoteClick ? 'cursor-pointer' : undefined}
             >
               {/* Active highlight halo */}
-              {isActive && (
-                <circle
-                  cx={x}
-                  cy={y}
-                  r={14}
-                  fill={noteColor}
-                  opacity={0.18}
-                />
-              )}
+              {isActive && <circle cx={x} cy={y} r={14} fill={noteColor} opacity={0.18} />}
 
               {/* Landmark gentle beacon in Lv.2 */}
               {guideLevel === 'landmark' && landmark.isLandmark && (
@@ -577,15 +598,16 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
               })}
 
               {/* Accidental */}
-              {showAccidental && (
+              {sign && (
                 <text
-                  x={x - 15}
-                  y={y + 4.5}
-                  fontSize={14}
-                  fontWeight={700}
+                  x={x - 13}
+                  y={y + 5}
+                  textAnchor="middle"
+                  fontSize={17}
+                  fontWeight={600}
                   fill={noteColor}
                 >
-                  {pitch.accidental === '#' ? '♯' : '♭'}
+                  {sign}
                 </text>
               )}
 
@@ -643,7 +665,7 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
         })}
 
         {/* Collision-free grouped labels & fingerings per (beat, clef) */}
-        {guideLevel !== 'pure' &&
+        {guideLevel === 'full' &&
           groupLabels.map((g) => {
             const x = beatToX(g.beat)
             const staffTop = g.clef === 'treble' ? trebleTop : bassTop
@@ -657,58 +679,34 @@ export const GrandStaff: React.FC<GrandStaffProps> = ({
             // Dynamically clear even low ledger-line notes (C4 in treble, F2/E2 in bass)
             const labelY = Math.max(staffBottom + 20, g.maxY + 18)
             const trebleFingerY = Math.max(46, Math.min(staffTop - 13, g.minY - 13))
-            const bassFingerY = Math.min(svgHeight - 20, labelY + 14)
+            const bassFingerY = Math.min(svgHeight - 22, labelY + 14)
+            const fingerWidth = Math.max(15, (g.fingerText?.length ?? 0) * 5 + 5)
 
             return (
               <g key={`lbl-${g.key}`} opacity={g.isDimmed ? 0.28 : 1}>
-                {guideLevel === 'full' && (
-                  <text
-                    x={x}
-                    y={labelY}
-                    textAnchor="middle"
-                    fontSize={g.text.length > 6 ? 9 : 10}
-                    fontWeight={700}
-                    fill={color}
-                  >
-                    {g.text}
-                  </text>
-                )}
-
+                <text
+                  x={x}
+                  y={labelY}
+                  textAnchor="middle"
+                  fontSize={g.text.length > 6 ? 10 : 11}
+                  fontWeight={700}
+                  fill={color}
+                >
+                  {g.text}
+                </text>
                 {g.fingerText && (
-                  <g>
-                    {guideLevel === 'full' ? (
-                      <>
-                        <rect
-                          x={x - (g.fingerText.length > 1 ? 11 : 7.5)}
-                          y={(g.clef === 'treble' ? trebleFingerY : bassFingerY) - 10}
-                          width={g.fingerText.length > 1 ? 22 : 15}
-                          height={14}
-                          rx={7}
-                          fill={g.hand === 'right' ? 'var(--accent-rh-soft)' : 'var(--accent-lh-soft)'}
-                        />
-                        <text
-                          x={x}
-                          y={g.clef === 'treble' ? trebleFingerY : bassFingerY}
-                          textAnchor="middle"
-                          fontSize={9}
-                          fontWeight={700}
-                          fill={color}
-                        >
-                          {g.fingerText}
-                        </text>
-                      </>
-                    ) : (
-                      <text
-                        x={x}
-                        y={g.clef === 'treble' ? trebleFingerY : Math.min(svgHeight - 16, Math.max(staffBottom + 32, g.maxY + 30))}
-                        textAnchor="middle"
-                        fontSize={9.5}
-                        fontWeight={600}
-                        fill="var(--text-muted)"
-                      >
-                        {g.fingerText}
-                      </text>
-                    )}
+                  <g transform={`translate(${x} ${g.clef === 'treble' ? trebleFingerY : bassFingerY})`}>
+                    <rect
+                      x={-fingerWidth / 2}
+                      y={-11}
+                      width={fingerWidth}
+                      height={15}
+                      rx={7}
+                      fill={g.hand === 'right' ? 'var(--accent-rh-soft)' : 'var(--accent-lh-soft)'}
+                    />
+                    <text textAnchor="middle" fontSize={10} fontWeight={700} fill={color}>
+                      {g.fingerText}
+                    </text>
                   </g>
                 )}
               </g>

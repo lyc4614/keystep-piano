@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
+  BookOpen,
   Award,
   Eye,
   Music2,
@@ -10,20 +11,28 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react'
-import type { Clef, DrillTab, NoteEvent, UserProgress } from '../types/music'
-import {
-  CHORD_ROOTS,
-  CHORD_TYPES,
-  LAPTOP_KEY_OFFSETS,
-  POP_PROGRESSIONS,
-  getPitchInfo,
-} from '../lib/musicTheory'
+import type { DrillTab, NoteEvent, UserProgress } from '../types/music'
+import { CHORD_ROOTS, CHORD_TYPES, POP_PROGRESSIONS, getPitchInfo } from '../lib/musicTheory'
 import { pianoAudio } from '../lib/pianoAudio'
 import { midiManager } from '../lib/midiManager'
 import { GrandStaff } from './GrandStaff'
 import { PianoKeyboard } from './PianoKeyboard'
 
+import { useDemoQueue, useLearningKeys } from './useLearningKeys'
+import { TransferTrainer } from './TransferTrainer'
+import {
+  chordSpelling,
+  rhythmScore,
+  openingSightQuestion,
+  pickWeightedQuestion,
+  SIGHT_SCOPES,
+  type SightScope,
+  type SightQuestion,
+} from '../lib/learningExercises'
+import './learning.css'
+
 interface DrillsViewProps {
+  onRecordTransfer: (correct: number, total: number) => void
   initialTab?: DrillTab
   progress: UserProgress
   onRecordSightResult: (midi: number, correct: boolean, reactionMs: number, streak: number) => void
@@ -33,99 +42,42 @@ interface DrillsViewProps {
 
 /* ==================== 1. SIGHT-READING BLITZ ==================== */
 
-type SightScope = 'treble-start' | 'treble-full' | 'bass-start' | 'grand' | 'accidentals'
-
-interface SightQuestion {
-  midi: number
-  clef: Clef
-  accidentalPref?: 'sharp' | 'flat'
-}
-
-const SIGHT_SCOPES: { id: SightScope; label: string; desc: string; pool: SightQuestion[] }[] = [
-  {
-    id: 'treble-start',
-    label: '高音地标起步',
-    desc: 'C4 – G4 五指位白键（零基础首选）',
-    pool: [60, 62, 64, 65, 67].map((midi) => ({ midi, clef: 'treble' })),
-  },
-  {
-    id: 'treble-full',
-    label: '高音常用全音域',
-    desc: 'C4 – G5 高音谱表全部常用白键',
-    pool: [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79].map((midi) => ({
-      midi,
-      clef: 'treble',
-    })),
-  },
-  {
-    id: 'bass-start',
-    label: '低音谱号专练',
-    desc: 'C3 – C4 左手常用白键',
-    pool: [48, 50, 52, 53, 55, 57, 59, 60].map((midi) => ({ midi, clef: 'bass' })),
-  },
-  {
-    id: 'grand',
-    label: '高低音综合',
-    desc: 'C3 – C5 双谱表随机切换',
-    pool: [
-      ...[48, 50, 52, 53, 55, 57, 59].map((midi) => ({ midi, clef: 'bass' as Clef })),
-      ...[60, 62, 64, 65, 67, 69, 71, 72].map((midi) => ({ midi, clef: 'treble' as Clef })),
-    ],
-  },
-  {
-    id: 'accidentals',
-    label: '含黑键升降号进阶',
-    desc: '加入 F♯、C♯、B♭、E♭ 常见调性黑键',
-    pool: [
-      { midi: 60, clef: 'treble' },
-      { midi: 61, clef: 'treble', accidentalPref: 'sharp' },
-      { midi: 62, clef: 'treble' },
-      { midi: 63, clef: 'treble', accidentalPref: 'flat' },
-      { midi: 64, clef: 'treble' },
-      { midi: 65, clef: 'treble' },
-      { midi: 66, clef: 'treble', accidentalPref: 'sharp' },
-      { midi: 67, clef: 'treble' },
-      { midi: 69, clef: 'treble' },
-      { midi: 70, clef: 'treble', accidentalPref: 'flat' },
-      { midi: 71, clef: 'treble' },
-      { midi: 72, clef: 'treble' },
-    ],
-  },
-]
-
-function pickWeightedQuestion(
-  pool: SightQuestion[],
-  mistakes: Record<number, number>,
-  avoidMidi?: number
-): SightQuestion {
-  const candidates = pool.length > 1 ? pool.filter((q) => q.midi !== avoidMidi) : pool
-  const weights = candidates.map((q) => 1 + (mistakes[q.midi] || 0) * 1.6)
-  const total = weights.reduce((a, b) => a + b, 0)
-  let r = Math.random() * total
-  for (let i = 0; i < candidates.length; i++) {
-    r -= weights[i]
-    if (r <= 0) return candidates[i]
-  }
-  return candidates[0]
-}
-
 const SightReadingTrainer: React.FC<{
   progress: UserProgress
   onRecord: (midi: number, correct: boolean, reactionMs: number, streak: number) => void
 }> = ({ progress, onRecord }) => {
-  const [scope, setScope] = useState<SightScope>('treble-start')
+  const [opening] = useState(() => openingSightQuestion(progress.sightReadingStats.mistakeCounts))
+  const [scope, setScope] = useState<SightScope>(opening.scope)
   const [showLandmarkHint, setShowLandmarkHint] = useState(true)
   const [streak, setStreak] = useState(0)
   const [feedback, setFeedback] = useState<{
     status: 'correct' | 'wrong'
     text: string
   } | null>(null)
-  const [pressedMidis, setPressedMidis] = useState<Set<number>>(new Set())
-  const [wrongMidis, setWrongMidis] = useState<Set<number>>(new Set())
-  const [question, setQuestion] = useState<SightQuestion>(() =>
-    pickWeightedQuestion(SIGHT_SCOPES[0].pool, progress.sightReadingStats.mistakeCounts)
+  const nextTimer = useRef<number | undefined>(undefined)
+  const flashTimer = useRef<number | undefined>(undefined)
+  const answered = useRef(false)
+  const solved = useRef(false)
+  const resetQuestion = () => {
+    window.clearTimeout(nextTimer.current)
+    window.clearTimeout(flashTimer.current)
+    answered.current = false
+    solved.current = false
+    setWrongMidis(new Set())
+  }
+  useEffect(
+    () => () => {
+      window.clearTimeout(nextTimer.current)
+      window.clearTimeout(flashTimer.current)
+    },
+    []
   )
-  const questionStartRef = useRef<number>(performance.now())
+  const [wrongMidis, setWrongMidis] = useState<Set<number>>(new Set())
+  const [question, setQuestion] = useState<SightQuestion>(opening.question)
+  const questionStartRef = useRef(0)
+  useEffect(() => {
+    questionStartRef.current = performance.now()
+  }, [])
 
   const currentScopeDef = SIGHT_SCOPES.find((s) => s.id === scope)!
 
@@ -141,19 +93,27 @@ const SightReadingTrainer: React.FC<{
 
   const handleAnswer = useCallback(
     (midi: number) => {
+      if (solved.current) return
+      const first = !answered.current
+      answered.current = true
       const reaction = Math.min(8000, Math.round(performance.now() - questionStartRef.current))
       const expected = getPitchInfo(question.midi, question.accidentalPref)
       const pressed = getPitchInfo(midi)
 
       if (midi === question.midi) {
-        const nextStreak = streak + 1
+        solved.current = true
+        const nextStreak = first ? streak + 1 : 0
         setStreak(nextStreak)
         setFeedback({
           status: 'correct',
-          text: `正确！${expected.displayName} (${expected.solfege}) · 反应 ${(reaction / 1000).toFixed(2)}s`,
+          text: first
+            ? `正确！${expected.displayName} (${expected.solfege}) · 反应 ${(reaction / 1000).toFixed(2)}s`
+            : `已改正 · ${expected.displayName}，本题按首次作答计分`,
         })
-        onRecord(question.midi, true, reaction, nextStreak)
-        window.setTimeout(() => {
+        if (first) onRecord(question.midi, true, reaction, nextStreak)
+        nextTimer.current = window.setTimeout(() => {
+          resetQuestion()
+          setFeedback(null)
           nextQuestion(scope, question.midi)
         }, 420)
       } else {
@@ -163,67 +123,15 @@ const SightReadingTrainer: React.FC<{
           text: `刚才按了 ${pressed.displayName}，目标音是 ${expected.displayName} (${expected.solfege})，再试一次！`,
         })
         setWrongMidis(new Set([midi]))
-        window.setTimeout(() => setWrongMidis(new Set()), 420)
-        onRecord(question.midi, false, reaction, 0)
+        window.clearTimeout(flashTimer.current)
+        flashTimer.current = window.setTimeout(() => setWrongMidis(new Set()), 420)
+        if (first) onRecord(question.midi, false, reaction, 0)
       }
     },
     [question, streak, onRecord, nextQuestion, scope]
   )
 
-  const answerRef = useRef(handleAnswer)
-  answerRef.current = handleAnswer
-
-  // MIDI keyboard support
-  useEffect(() => {
-    return midiManager.subscribe({
-      onNoteOn: (midi) => {
-        setPressedMidis((prev) => new Set(prev).add(midi))
-        answerRef.current(midi)
-      },
-      onNoteOff: (midi) => {
-        setPressedMidis((prev) => {
-          const next = new Set(prev)
-          next.delete(midi)
-          return next
-        })
-      },
-    })
-  }, [])
-
-  // Laptop keyboard support
-  useEffect(() => {
-    const down = new Set<string>()
-    const onDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
-      const k = e.key.toLowerCase()
-      if (k in LAPTOP_KEY_OFFSETS && !down.has(k)) {
-        down.add(k)
-        const midi = 48 + LAPTOP_KEY_OFFSETS[k]
-        pianoAudio.noteOn(midi, 0.78)
-        setPressedMidis((prev) => new Set(prev).add(midi))
-        answerRef.current(midi)
-      }
-    }
-    const onUp = (e: KeyboardEvent) => {
-      const k = e.key.toLowerCase()
-      if (k in LAPTOP_KEY_OFFSETS) {
-        down.delete(k)
-        const midi = 48 + LAPTOP_KEY_OFFSETS[k]
-        pianoAudio.noteOff(midi)
-        setPressedMidis((prev) => {
-          const next = new Set(prev)
-          next.delete(midi)
-          return next
-        })
-      }
-    }
-    window.addEventListener('keydown', onDown)
-    window.addEventListener('keyup', onUp)
-    return () => {
-      window.removeEventListener('keydown', onDown)
-      window.removeEventListener('keyup', onUp)
-    }
-  }, [])
+  const keys = useLearningKeys(handleAnswer)
 
   const staffNote: NoteEvent[] = useMemo(
     () => [
@@ -245,7 +153,10 @@ const SightReadingTrainer: React.FC<{
       .filter(([, count]) => count > 0)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 3)
-      .map(([m, c]) => ({ pitch: getPitchInfo(Number(m)), count: c }))
+      .map(([m, c]) => ({
+        pitch: getPitchInfo(Number(m), [63, 70].includes(Number(m)) ? 'flat' : 'sharp'),
+        count: c,
+      }))
   }, [progress.sightReadingStats.mistakeCounts])
 
   const acc =
@@ -256,12 +167,15 @@ const SightReadingTrainer: React.FC<{
   return (
     <div className="space-y-5">
       {/* Scope selector */}
-      <div className="flex flex-wrap gap-2">
+      <div className="sight-scopes flex flex-wrap gap-2">
         {SIGHT_SCOPES.map((s) => (
           <button
             key={s.id}
             type="button"
+            aria-pressed={scope === s.id}
+            title={s.desc}
             onClick={() => {
+              resetQuestion()
               setScope(s.id)
               setFeedback(null)
               setStreak(0)
@@ -286,7 +200,10 @@ const SightReadingTrainer: React.FC<{
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-4 text-xs">
             <span>
-              当前连击：<strong className="text-base font-mono" style={{ color: 'var(--accent-rh)' }}>{streak}</strong>
+              当前连击：
+              <strong className="text-base font-mono" style={{ color: 'var(--accent-rh)' }}>
+                {streak}
+              </strong>
             </span>
             <span>
               历史最佳：<strong className="font-mono">{progress.sightReadingStats.bestStreak}</strong>
@@ -296,7 +213,10 @@ const SightReadingTrainer: React.FC<{
             </span>
             {progress.sightReadingStats.avgReactionMs > 0 && (
               <span>
-                平均反应：<strong className="font-mono">{(progress.sightReadingStats.avgReactionMs / 1000).toFixed(2)}s</strong>
+                平均反应：
+                <strong className="font-mono">
+                  {(progress.sightReadingStats.avgReactionMs / 1000).toFixed(2)}s
+                </strong>
               </span>
             )}
           </div>
@@ -358,45 +278,34 @@ const SightReadingTrainer: React.FC<{
         </div>
 
         <PianoKeyboard
-          startMidi={scope === 'bass-start' || scope === 'grand' ? 48 : 57}
-          endMidi={scope === 'bass-start' ? 65 : 79}
-          pressedMidis={pressedMidis}
+          startMidi={scope === 'bass-start' || scope === 'grand' ? 48 : 60}
+          endMidi={
+            scope === 'bass-start' ? 60 : scope === 'treble-start' ? 67 : scope === 'treble-full' ? 79 : 72
+          }
+          {...keys}
           wrongMidis={wrongMidis}
           showNoteNames={showLandmarkHint ? 'c-only' : 'none'}
           showLaptopKeys
           laptopBaseMidi={48}
-          onKeyDown={(m) => {
-            pianoAudio.noteOn(m, 0.8)
-            setPressedMidis((prev) => new Set(prev).add(m))
-            handleAnswer(m)
-          }}
-          onKeyUp={(m) => {
-            pianoAudio.noteOff(m)
-            setPressedMidis((prev) => {
-              const next = new Set(prev)
-              next.delete(m)
-              return next
-            })
-          }}
         />
 
         {/* Adaptive weak notes summary */}
-        {topWeakNotes.length > 0 && (
-          <div
-            className="pt-3 border-t flex flex-wrap items-center gap-2 text-xs"
+        {topWeakNotes.length > 0 && showLandmarkHint && (
+          <details
+            className="pt-3 border-t text-xs"
             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
           >
-            <span className="font-semibold">薄弱音符（系统会自动提高出现频率帮你巩固）：</span>
+            <summary className="font-semibold cursor-pointer">查看优先复习的音</summary>
             {topWeakNotes.map((w) => (
               <span
                 key={w.pitch.midi}
-                className="px-2 py-0.5 rounded-md font-semibold"
+                className="inline-block mt-2 mr-2 px-2 py-0.5 rounded-md font-semibold"
                 style={{ backgroundColor: 'var(--accent-err-soft)', color: 'var(--accent-err)' }}
               >
-                {w.pitch.displayName} ({w.pitch.solfege}) · 错 {w.count} 次
+                {w.pitch.displayName} ({w.pitch.solfege})
               </span>
             ))}
-          </div>
+          </details>
         )}
       </div>
 
@@ -421,32 +330,32 @@ interface RhythmPattern {
 const RHYTHM_PATTERNS: RhythmPattern[] = [
   {
     id: 'basic-quarters',
-    name: 'Lv.1 四分与二分稳拍',
-    desc: '均匀的一拍一打 + 两拍长音留白',
+    name: '四分与二分音符',
+    desc: '先每拍敲一次，再隔一拍敲一次',
     defaultBpm: 76,
     totalBeats: 8,
     targetBeats: [0, 1, 2, 4, 5, 6],
   },
   {
     id: 'eighths-flow',
-    name: 'Lv.2 八分音符连击',
-    desc: '体会“一 哒、二 哒”半拍均匀切分',
+    name: '八分音符',
+    desc: '体会“一 哒、二 哒”半拍均分',
     defaultBpm: 72,
     totalBeats: 8,
     targetBeats: [0, 1, 2, 2.5, 3, 4, 5, 5.5, 6],
   },
   {
     id: 'dotted-rest',
-    name: 'Lv.3 附点四分与休止符',
-    desc: '流行旋律里最高频的“一-二-哒”附点律动',
+    name: '附点节奏',
+    desc: '第一下敲完等一拍半，再敲第二下',
     defaultBpm: 74,
     totalBeats: 8,
     targetBeats: [0, 1.5, 2, 4, 5.5, 6],
   },
   {
     id: 'pop-syncopation',
-    name: 'Lv.4 流行歌经典切分节奏',
-    desc: '打通流行伴奏与主旋律的律动感',
+    name: '切分节奏',
+    desc: '数出每个半拍，留意弱拍上的落点',
     defaultBpm: 78,
     totalBeats: 8,
     targetBeats: [0, 1.5, 2.5, 3, 4, 5.5, 6.5, 7],
@@ -469,6 +378,8 @@ const RhythmTrainer: React.FC<{
   >([])
   const [finalScore, setFinalScore] = useState<number | null>(null)
 
+  const extraTaps = useRef(0)
+  const [extraCount, setExtraCount] = useState(0)
   const startTimeRef = useRef<number>(0)
   const matchedTargetsRef = useRef<Set<number>>(new Set())
   const hitResultsRef = useRef<
@@ -482,10 +393,14 @@ const RhythmTrainer: React.FC<{
     setPhase('idle')
     setPlayheadBeat(0)
     setCountInBeat(0)
+    setHitResults([])
+    setLastJudge(null)
+    setFinalScore(null)
   }, [])
 
   const startRun = useCallback(() => {
     pianoAudio.ensureContext()
+    extraTaps.current = 0
     matchedTargetsRef.current.clear()
     hitResultsRef.current = []
     setHitResults([])
@@ -518,15 +433,10 @@ const RhythmTrainer: React.FC<{
         setPhase('done')
         // Calculate final score
         const results = hitResultsRef.current
-        const hitPoints = results.reduce((sum, r) => {
-          const abs = Math.abs(r.offsetMs)
-          if (abs <= 75) return sum + 100
-          if (abs <= 145) return sum + 75
-          return sum + 45
-        }, 0)
-        const score = Math.round(hitPoints / pattern.targetBeats.length)
+        const score = rhythmScore(results, pattern.targetBeats.length, extraTaps.current)
+        setExtraCount(extraTaps.current)
         setFinalScore(score)
-        onRecordScore(pattern.id, score)
+        if (results.length || extraTaps.current) onRecordScore(pattern.id, score)
         return
       }
 
@@ -544,18 +454,20 @@ const RhythmTrainer: React.FC<{
 
   const handleTap = useCallback(() => {
     pianoAudio.noteOn(67, 0.72, 0.22)
-    if (phase !== 'active') return
+    if (phase !== 'active' && phase !== 'countin') return
 
     const beatMs = 60000 / bpm
     const nowBeat = (performance.now() - startTimeRef.current) / beatMs
+    const windowBeats = Math.min(0.24, 200 / beatMs)
+    if (nowBeat < -windowBeats || nowBeat >= pattern.totalBeats) return
 
-    // Find closest unmatched target beat within 0.48 beats
+    // Adjacent eighth-note windows must not overlap.
     let bestTarget: number | null = null
     let bestDiff = Infinity
     for (const tb of pattern.targetBeats) {
       if (matchedTargetsRef.current.has(tb)) continue
       const diff = Math.abs(nowBeat - tb)
-      if (diff < bestDiff && diff <= 0.48) {
+      if (diff < bestDiff && diff <= windowBeats) {
         bestDiff = diff
         bestTarget = tb
       }
@@ -573,22 +485,28 @@ const RhythmTrainer: React.FC<{
 
       setLastJudge(
         quality === 'perfect'
-          ? { label: `精准命中 (${offsetMs >= 0 ? '+' : ''}${offsetMs}ms)`, color: 'var(--accent-ok)', offsetMs }
+          ? {
+              label: `精准命中 (${offsetMs >= 0 ? '+' : ''}${offsetMs}ms)`,
+              color: 'var(--accent-ok)',
+              offsetMs,
+            }
           : quality === 'early'
             ? { label: `略微抢拍 (${offsetMs}ms)`, color: 'var(--accent-lh)', offsetMs }
             : { label: `略微拖拍 (+${offsetMs}ms)`, color: 'var(--accent-rh)', offsetMs }
       )
     } else {
-      setLastJudge({ label: '这一拍是休止/留白哦', color: 'var(--accent-err)', offsetMs: 0 })
+      extraTaps.current++
+      setLastJudge({ label: '这次偏离目标拍，继续跟下一拍', color: 'var(--accent-err)', offsetMs: 0 })
     }
-  }, [phase, bpm, pattern.targetBeats])
+  }, [phase, bpm, pattern.targetBeats, pattern.totalBeats])
 
   // Spacebar tap support
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest('input, select, textarea, [role="dialog"]')) return
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault()
-        if (phase === 'active') {
+        if (phase === 'active' || phase === 'countin') {
           handleTap()
         } else if (phase === 'idle' || phase === 'done') {
           startRun()
@@ -598,6 +516,15 @@ const RhythmTrainer: React.FC<{
     window.addEventListener('keydown', onDown)
     return () => window.removeEventListener('keydown', onDown)
   }, [phase, handleTap, startRun])
+
+  useEffect(() => {
+    if (phase !== 'active' && phase !== 'countin') return
+    return midiManager.subscribe({
+      onNoteOn: () => {
+        if (!document.querySelector('dialog[open]')) handleTap()
+      },
+    })
+  }, [phase, handleTap])
 
   return (
     <div className="space-y-5">
@@ -613,7 +540,6 @@ const RhythmTrainer: React.FC<{
                 stopRun()
                 setPatternId(p.id)
                 setBpm(p.defaultBpm)
-                setFinalScore(null)
               }}
               className="text-left p-3.5 rounded-xl border transition-all cursor-pointer"
               style={{
@@ -642,7 +568,7 @@ const RhythmTrainer: React.FC<{
 
       <div className="card-surface rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={phase === 'idle' || phase === 'done' ? startRun : stopRun}
@@ -654,7 +580,7 @@ const RhythmTrainer: React.FC<{
             >
               {phase === 'idle' || phase === 'done' ? (
                 <>
-                  <Play className="w-4 h-4" /> 开始 4 拍预备拍
+                  <Play className="w-4 h-4" /> 开始 · 预备四拍
                 </>
               ) : (
                 <>
@@ -667,12 +593,13 @@ const RhythmTrainer: React.FC<{
               <span style={{ color: 'var(--text-muted)' }}>速度</span>
               <input
                 type="range"
+                aria-label="节拍速度"
                 min={55}
                 max={105}
                 value={bpm}
                 disabled={phase === 'active' || phase === 'countin'}
                 onChange={(e) => setBpm(Number(e.target.value))}
-                className="w-24 accent-indigo-600 cursor-pointer"
+                className="w-24 accent-[var(--accent-rh)] cursor-pointer"
               />
               <span className="font-mono font-bold">{bpm} BPM</span>
             </div>
@@ -733,7 +660,7 @@ const RhythmTrainer: React.FC<{
                 >
                   <div
                     className={`rounded-full flex items-center justify-center text-white font-bold shadow-sm transition-transform ${
-                      isOffbeat ? 'w-6 h-6 text-[10px]' : 'w-8 h-8 text-xs'
+                      isOffbeat ? 'w-3.5 h-3.5 sm:w-6 sm:h-6 text-[10px]' : 'w-4 h-4 sm:w-8 sm:h-8 text-xs'
                     }`}
                     style={{
                       backgroundColor: dotColor,
@@ -767,6 +694,9 @@ const RhythmTrainer: React.FC<{
               e.preventDefault()
               handleTap()
             }}
+            onClick={(e) => {
+              if (e.detail === 0) handleTap()
+            }}
             className="w-full max-w-md py-6 rounded-2xl border-2 text-base font-bold transition-transform active:scale-98 cursor-pointer select-none"
             style={{
               borderColor: phase === 'active' ? 'var(--accent-rh)' : 'var(--border-strong)',
@@ -774,9 +704,7 @@ const RhythmTrainer: React.FC<{
               color: phase === 'active' ? 'var(--accent-rh)' : 'var(--text-secondary)',
             }}
           >
-            {phase === 'active'
-              ? '按空格键（Space）或点击这里打拍！'
-              : '点击上方「开始」后，随蓝色圆点敲击空格键或此处'}
+            {phase === 'active' ? '按空格、点这里或弹 MIDI 琴' : '预备四拍后，跟着圆点打拍'}
           </button>
 
           {lastJudge && (
@@ -794,7 +722,9 @@ const RhythmTrainer: React.FC<{
                 稳拍评分：{finalScore} / 100
               </div>
               <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                命中 {hitResults.length} / {pattern.targetBeats.length} 拍 · 按空格键可直接再来一遍
+                命中 {hitResults.length} / {pattern.targetBeats.length} 拍 · 漏{' '}
+                {pattern.targetBeats.length - hitResults.length} 拍 · 多敲 {extraCount} 拍
+                {!hitResults.length && !extraCount && ' · 未检测到输入，本轮未计入记录'}
               </div>
             </div>
           )}
@@ -810,26 +740,27 @@ const ChordLab: React.FC<{
   quizStats: { total: number; correct: number }
   onRecordQuiz: (correct: boolean) => void
 }> = ({ quizStats, onRecordQuiz }) => {
+  const { stop, schedule } = useDemoQueue()
   const [rootMidi, setRootMidi] = useState(60)
   const [chordId, setChordId] = useState('maj')
   const [activeProgId, setActiveProgId] = useState<string | null>(null)
   const [activeProgStep, setActiveProgStep] = useState<number | null>(null)
-  const [quizTarget, setQuizTarget] = useState<{ root: number; typeId: 'maj' | 'min' | 'maj7' | 'dom7' } | null>(null)
+  const [quizTarget, setQuizTarget] = useState<{
+    root: number
+    typeId: 'maj' | 'min' | 'maj7' | 'dom7'
+  } | null>(null)
   const [quizMsg, setQuizMsg] = useState<string | null>(null)
 
   const chordDef = CHORD_TYPES.find((c) => c.id === chordId) || CHORD_TYPES[0]
   const rootObj = CHORD_ROOTS.find((r) => r.midi === rootMidi) || CHORD_ROOTS[0]
-  const chordMidis = useMemo(
-    () => chordDef.intervals.map((iv) => rootMidi + iv),
-    [chordDef, rootMidi]
-  )
+  const chordMidis = useMemo(() => chordDef.intervals.map((iv) => rootMidi + iv), [chordDef, rootMidi])
 
   const staffNotes: NoteEvent[] = useMemo(
     () => [
       {
         id: 'ch-bass',
         midi: rootMidi - 12,
-        startBeat: 1,
+        startBeat: 0,
         duration: 4,
         hand: 'left',
         clef: 'bass',
@@ -837,7 +768,8 @@ const ChordLab: React.FC<{
       ...chordMidis.map((m, i) => ({
         id: `ch-r-${i}`,
         midi: m,
-        startBeat: 1,
+        accidentalPref: chordSpelling(getPitchInfo(rootMidi), getPitchInfo(m)),
+        startBeat: 0,
         duration: 4,
         hand: 'right' as const,
         clef: 'treble' as const,
@@ -848,25 +780,34 @@ const ChordLab: React.FC<{
   )
 
   const playCurrentChord = (arpeggio: boolean) => {
+    stop()
+    setActiveProgStep(null)
     pianoAudio.playChord([rootMidi - 12, ...chordMidis], arpeggio ? 115 : 12, 1.35, 0.72)
   }
 
   const playProgression = (progId: string) => {
     const prog = POP_PROGRESSIONS.find((p) => p.id === progId)
     if (!prog) return
+    stop()
+    pianoAudio.ensureContext()
     setActiveProgId(progId)
     prog.chords.forEach((c, idx) => {
-      window.setTimeout(() => {
+      schedule(() => {
         setActiveProgStep(idx)
         pianoAudio.playChord([c.leftMidi, ...c.rightMidis], 42, 1.25, 0.7)
       }, idx * 1150)
     })
-    window.setTimeout(() => {
-      setActiveProgStep(null)
-    }, prog.chords.length * 1150 + 250)
+    schedule(
+      () => {
+        setActiveProgStep(null)
+      },
+      prog.chords.length * 1150 + 250
+    )
   }
 
   const startEarQuiz = () => {
+    stop()
+    setActiveProgStep(null)
     const roots = [60, 62, 64, 65, 67, 69]
     const types: ('maj' | 'min' | 'maj7' | 'dom7')[] = ['maj', 'min', 'maj7', 'dom7']
     const root = roots[Math.floor(Math.random() * roots.length)]
@@ -878,7 +819,7 @@ const ChordLab: React.FC<{
   }
 
   const answerEarQuiz = (choice: 'maj' | 'min' | 'maj7' | 'dom7') => {
-    if (!quizTarget) return
+    if (!quizTarget || quizMsg) return
     const correct = choice === quizTarget.typeId
     const actualName = CHORD_TYPES.find((c) => c.id === quizTarget.typeId)!.name
     onRecordQuiz(correct)
@@ -895,9 +836,9 @@ const ChordLab: React.FC<{
       <div className="card-surface rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h3 className="text-base font-bold">流行和弦可视化百科</h3>
+            <h3 className="text-base font-bold">看和弦，听区别</h3>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-              选根音 + 和弦性质，立刻在五线谱和琴键上看到怎么按，并听出不同情感色彩
+              先选根音，再切换和弦类型。留意哪些音发生了变化。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -913,7 +854,11 @@ const ChordLab: React.FC<{
               type="button"
               onClick={() => playCurrentChord(true)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer"
-              style={{ borderColor: 'var(--accent-lh)', color: 'var(--accent-lh)', backgroundColor: 'var(--accent-lh-soft)' }}
+              style={{
+                borderColor: 'var(--accent-lh)',
+                color: 'var(--accent-lh)',
+                backgroundColor: 'var(--accent-lh-soft)',
+              }}
             >
               <Sparkles className="w-3.5 h-3.5" /> 琶音分解
             </button>
@@ -928,6 +873,8 @@ const ChordLab: React.FC<{
                 key={r.label}
                 type="button"
                 onClick={() => {
+                  stop()
+                  setActiveProgStep(null)
                   setRootMidi(r.midi)
                   const midis = chordDef.intervals.map((iv) => r.midi + iv)
                   pianoAudio.playChord([r.midi - 12, ...midis], 25, 1.1, 0.72)
@@ -950,6 +897,8 @@ const ChordLab: React.FC<{
                 key={ct.id}
                 type="button"
                 onClick={() => {
+                  stop()
+                  setActiveProgStep(null)
                   setChordId(ct.id)
                   const midis = ct.intervals.map((iv) => rootMidi + iv)
                   pianoAudio.playChord([rootMidi - 12, ...midis], 25, 1.1, 0.72)
@@ -961,7 +910,8 @@ const ChordLab: React.FC<{
                   color: chordId === ct.id ? 'var(--accent-lh)' : 'var(--text-secondary)',
                 }}
               >
-                {ct.name} ({rootObj.label}{ct.suffix})
+                {ct.name} ({rootObj.label}
+                {ct.suffix})
               </button>
             ))}
           </div>
@@ -985,7 +935,10 @@ const ChordLab: React.FC<{
             <div className="text-xs space-y-1" style={{ color: 'var(--text-secondary)' }}>
               <div>
                 <strong>组成音：</strong>
-                {chordMidis.map((m) => getPitchInfo(m).displayName).join(' - ')}
+                {staffNotes
+                  .slice(1)
+                  .map((n) => getPitchInfo(n.midi, n.accidentalPref).displayName)
+                  .join(' · ')}
               </div>
               <div>
                 <strong>情感色彩：</strong>
@@ -1017,7 +970,7 @@ const ChordLab: React.FC<{
       {/* Pop Progressions + Ear Training Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 card-surface rounded-2xl p-5 space-y-3.5">
-          <h3 className="text-base font-bold">4 大万能流行和弦走向（点按即听）</h3>
+          <h3 className="text-base font-bold">四种常见的和弦进行</h3>
           <div className="space-y-3">
             {POP_PROGRESSIONS.map((prog) => {
               const isActive = activeProgId === prog.id
@@ -1057,13 +1010,16 @@ const ChordLab: React.FC<{
                       <button
                         key={idx}
                         type="button"
-                        onClick={() => pianoAudio.playChord([c.leftMidi, ...c.rightMidis], 35, 1.2, 0.72)}
+                        onClick={() => {
+                          stop()
+                          setActiveProgId(prog.id)
+                          setActiveProgStep(idx)
+                          pianoAudio.playChord([c.leftMidi, ...c.rightMidis], 35, 1.2, 0.72)
+                        }}
                         className="px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer"
                         style={{
                           borderColor:
-                            isActive && activeProgStep === idx
-                              ? 'var(--accent-lh)'
-                              : 'var(--border-subtle)',
+                            isActive && activeProgStep === idx ? 'var(--accent-lh)' : 'var(--border-subtle)',
                           backgroundColor:
                             isActive && activeProgStep === idx
                               ? 'var(--accent-lh-soft)'
@@ -1090,7 +1046,7 @@ const ChordLab: React.FC<{
               </span>
             </div>
             <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              不看谱、不看键，靠耳朵感受和弦的情绪（阳光大三、温柔小三、梦幻大七、推力属七），为将来自己配流行伴奏打下听觉直觉。
+              听一遍，选出和弦类型。拿不准时可以重听，只有第一次选择计分。
             </p>
           </div>
 
@@ -1106,7 +1062,7 @@ const ChordLab: React.FC<{
                 style={{ backgroundColor: 'var(--accent-rh)' }}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                {quizTarget ? '下一题' : '播放神秘和弦'}
+                {quizTarget ? '下一题' : '播放和弦'}
               </button>
               {quizTarget && (
                 <button
@@ -1140,7 +1096,7 @@ const ChordLab: React.FC<{
                 <button
                   key={opt.id}
                   type="button"
-                  disabled={!quizTarget}
+                  disabled={!quizTarget || Boolean(quizMsg)}
                   onClick={() => answerEarQuiz(opt.id)}
                   className="p-2.5 rounded-xl border text-left transition-all disabled:opacity-45 cursor-pointer"
                   style={{
@@ -1176,37 +1132,41 @@ export const DrillsView: React.FC<DrillsViewProps> = ({
   onRecordSightResult,
   onRecordRhythmScore,
   onRecordChordQuiz,
+  onRecordTransfer,
 }) => {
   const [tab, setTab] = useState<DrillTab>(initialTab)
-
-  useEffect(() => {
-    setTab(initialTab)
-  }, [initialTab])
 
   const tabs: { id: DrillTab; label: string; desc: string; icon: React.ReactNode }[] = [
     {
       id: 'sight',
-      label: '识谱闪电战',
-      desc: '攻克五线谱反应速度',
+      label: '单音识谱',
+      desc: '辨认位置和音高',
       icon: <Award className="w-4 h-4" />,
     },
     {
+      id: 'transfer',
+      label: '新谱小测',
+      desc: '独立读八个音',
+      icon: <BookOpen className="w-4 h-4" />,
+    },
+    {
       id: 'rhythm',
-      label: '节奏拍打训练',
-      desc: '治好抢拍拖拍',
+      label: '节奏拍打',
+      desc: '听清每一拍',
       icon: <Activity className="w-4 h-4" />,
     },
     {
       id: 'chord',
-      label: '流行和弦工坊',
-      desc: '万能走向与听音辨色',
+      label: '和弦工坊',
+      desc: '听辨和弦色彩',
       icon: <Music2 className="w-4 h-4" />,
     },
   ]
 
   return (
-    <div className="space-y-5">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+    <div className="learning-drills space-y-5">
+      <h2 className="text-3xl font-serif-editorial font-bold">专项训练</h2>
+      <div className="learning-tabs grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
         {tabs.map((t) => {
           const active = tab === t.id
           return (
@@ -1214,7 +1174,8 @@ export const DrillsView: React.FC<DrillsViewProps> = ({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className="card-surface rounded-2xl p-4 flex items-center gap-3 text-left transition-all cursor-pointer"
+              aria-pressed={active}
+              className="rounded-2xl p-2.5 sm:p-4 flex items-center gap-2 sm:gap-3 text-left border transition-all cursor-pointer"
               style={{
                 borderColor: active ? 'var(--accent-rh)' : 'var(--border-subtle)',
                 backgroundColor: active ? 'var(--accent-rh-soft)' : 'var(--bg-surface)',
@@ -1240,18 +1201,12 @@ export const DrillsView: React.FC<DrillsViewProps> = ({
         })}
       </div>
 
-      {tab === 'sight' && (
-        <SightReadingTrainer progress={progress} onRecord={onRecordSightResult} />
-      )}
+      {tab === 'sight' && <SightReadingTrainer progress={progress} onRecord={onRecordSightResult} />}
+      {tab === 'transfer' && <TransferTrainer onRecord={onRecordTransfer} onReview={() => setTab('sight')} />}
       {tab === 'rhythm' && (
-        <RhythmTrainer
-          bestScores={progress.rhythmBestScores}
-          onRecordScore={onRecordRhythmScore}
-        />
+        <RhythmTrainer bestScores={progress.rhythmBestScores} onRecordScore={onRecordRhythmScore} />
       )}
-      {tab === 'chord' && (
-        <ChordLab quizStats={progress.chordQuizStats} onRecordQuiz={onRecordChordQuiz} />
-      )}
+      {tab === 'chord' && <ChordLab quizStats={progress.chordQuizStats} onRecordQuiz={onRecordChordQuiz} />}
     </div>
   )
 }

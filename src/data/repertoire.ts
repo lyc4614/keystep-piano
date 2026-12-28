@@ -1,3 +1,4 @@
+import { getLaptopKeyForMidi } from '../lib/musicTheory.ts'
 import type { NoteEvent, Song } from '../types/music'
 
 type RawNote = Omit<NoteEvent, 'id'>
@@ -23,11 +24,11 @@ export const REPERTOIRE: Song[] = [
     keyboardRange: [48, 72],
     skills: ['右手五指位', '四分/二分音符', '附点节奏启蒙'],
     practiceTips: [
-      '右手大拇指（1指）稳稳放在中央 C（C4）上，其余四指自然对应 D E F G，整首曲子不需要移动手腕位置。',
-      '先用“新手全提示 + 等待模式”慢速走一遍，第 4 和第 8 小节注意附点四分音符（拍子“一-二-哒”）。',
-      '熟悉后把辅助轮切换到“地标锚点”，只靠中央 C 和高音 G 推算其他音。',
+      '右手拇指放在中央 C 上，其余四指依次对应 D、E、F、G。先试弹前两小节。',
+      '第 4 小节均匀数「一、和、二、和、三、和、四、和」。在一、二后面的和、三分别落键。',
+      '保留相同节奏，关掉提示弹第 8 小节。听最后一个 Do 是否保持了两拍。',
     ],
-    description: '零基础第一天就能弹下来的经典旋律，只需右手 5 根手指各就各位，轻松建立指法编号和五线谱音高直觉。',
+    description: '右手只用五个白键。先沿着音符的高低方向找键，再练第 4 和第 8 小节的附点。',
     notes: buildNotes('ode', [
       // M1
       { midi: 64, startBeat: 0, duration: 1, hand: 'right', clef: 'treble', finger: 3, chordSymbol: 'C', hint: '右手放在中央C五指位' },
@@ -86,11 +87,11 @@ export const REPERTOIRE: Song[] = [
     keyboardRange: [41, 76],
     skills: ['流行乐句呼吸', '左手长音根音', '初次极简双手合奏'],
     practiceTips: [
-      '这是人生第一首“流行双手合奏”：左手每小节只按 1 个低音长音，专心体会左右手同时落键的感觉。',
-      '建议先点击“仅练右手”把好听的主旋律练熟，再切回“双手”用 75% 速度合起来。',
-      '用笔记本键盘也能双手同弹：左手按 Z / V / N，右手按 Q W E R T！',
+      '左手先练前四小节的低音 C3、G2、A2、F2。每个低音保持四拍。',
+      '右手熟悉旋律后，两手一起慢练。注意第 7 小节左手在第 3 拍从 F2 换到 G2。',
+      `电脑键盘上，前四小节的低音依次按 ${[48, 43, 45, 41].map((m) => getLaptopKeyForMidi(m)).join('、')}。`,
     ],
-    description: '专为喜欢流行音乐的纯零基础打造：右手是温暖清新的流行旋律，左手只需每小节轻轻按住一个低音和声根音，瞬间弹出一整首抒情小品的氛围感。',
+    description: '左手用长音托住右手的旋律。留意第 7 小节，低音从每小节一次变为两次。',
     notes: buildNotes('breeze', [
       // M1: C
       { midi: 48, startBeat: 0, duration: 4, hand: 'left', clef: 'bass', finger: 1, chordSymbol: 'C', hint: '左手轻按C3保持整小节' },
@@ -155,11 +156,11 @@ export const REPERTOIRE: Song[] = [
     keyboardRange: [48, 72],
     skills: ['低音谱号识谱', '大谱表上下行切换', '左右手接力连贯'],
     practiceTips: [
-      '左手放在 C3–G3 五指位（5指在 C3、1指在 G3），右手放在中央 C4–G4 五指位。',
-      '注意眼睛在上下两行五线谱之间平滑切换，利用低音 F3 和高音 G4 地标定位。',
-      '推荐在第二遍练习时切换到“Lv.2 地标锚点”模式检验真实看谱能力。',
+      '左手小指放在 C3，拇指放在 G3。右手拇指放在 C4，小指放在 G4。',
+      '一只手弹到最后一拍时，提前看另一行的第一个音。',
+      '再弹一遍，只留地标提示。用低音 F3 和高音 G4 定位。',
     ],
-    description: '专门治好“只会看高音谱号、一看低音谱号就发懵”的良药：左右手像一问一答一样接力弹奏，无痛打通大谱表。',
+    description: '旋律在左右手之间传递。换手时继续数拍，试着让两句之间听不出停顿。',
     notes: buildNotes('relay', [
       // M1 RH
       { midi: 60, startBeat: 0, duration: 1, hand: 'right', clef: 'treble', finger: 1, chordSymbol: 'C', hint: '右手先问' },
@@ -217,13 +218,13 @@ export const REPERTOIRE: Song[] = [
     bpm: 72,
     totalMeasures: 8,
     keyboardRange: [40, 79],
-    skills: ['卡农和弦走向', '右手跨八度歌唱性', '双手二拍同步配合'],
+    skills: ['卡农和弦走向', '右手旋律连贯性', '双手二拍同步配合'],
     practiceTips: [
-      '卡农走向每两拍换一个和声，前 4 小节旋律和低音完全同步，非常容易建立合手信心。',
-      '第 5–8 小节进入四分音符流动变奏，可以用 A-B 循环锁定 5–8 小节先 70% 慢练。',
-      '搭配电钢的延音踏板（每两拍换一次踏板），立刻拥有钢琴独奏大厅的听感！',
+      '先练前 4 小节，左右手每两拍一起落键。',
+      '第 5 小节起，右手在两次低音之间多弹一个音。单独练第 5–6 小节，再接回第 4 小节。',
+      '第 8 小节前两拍连续换低音。若使用踏板，每次和声变化时都要换踏板。',
     ],
-    description: '横跨古典与流行百年的神级和弦进行。先以典雅舒缓的主干旋律引入，后半段展开流动歌唱变奏，上手极有成就感。',
+    description: '从双手同节奏开始，逐渐加入右手流动的四分音符。',
     notes: buildNotes('canon', [
       // M1: C -> G
       { midi: 48, startBeat: 0, duration: 2, hand: 'left', clef: 'bass', finger: 1, chordSymbol: 'C', hint: '每两拍换一个和声' },
@@ -292,11 +293,11 @@ export const REPERTOIRE: Song[] = [
     keyboardRange: [45, 77],
     skills: ['左手双音/柱式和弦', '流行副歌切入', '右手控制主旋律突出'],
     practiceTips: [
-      '左手采用极好按的“开放五度/三度伴奏壳”，每小节第 1 拍和第 3 拍稳定律动，是弹唱和独奏最实用的伴奏法。',
-      '弹奏时注意让右手声音略亮、左手轻柔托底（大约右手 7 分力、左手 4 分力），流行味立刻就出来了！',
-      '试试右上角切换成“复古电钢 EP”音色弹这首，氛围感直接拉满。',
+      '左手先单独弹第 1、3 拍的双音，听两个音能否同时响起。',
+      '合手时轻弹左手，让右手旋律保持清晰。',
+      '换成电钢音色再试一次，听和弦在两拍之间怎样消退。',
     ],
-    description: '最接地气的流行钢琴伴奏模型：左手稳定打拍子撑起和声厚度，右手唱出清爽抓耳的流行副歌，学会这套骨架就能迁移到上百首流行歌。',
+    description: '左手用成对的低音支撑旋律，练习同时落键和两手的音量平衡。',
     notes: buildNotes('summer', [
       // M1: C
       { midi: 48, startBeat: 0, duration: 2, hand: 'left', clef: 'bass', finger: 5, chordSymbol: 'C', hint: '左手第1、3拍稳定柱式伴奏' },
@@ -382,11 +383,11 @@ export const REPERTOIRE: Song[] = [
     keyboardRange: [40, 77],
     skills: ['4-5-3-6 抒情走向', '左手流动分解伴奏', '右手长音歌唱控制'],
     practiceTips: [
-      '左手是典型的影视/动漫风格 1-5-8-5 流动分解和弦（5指-2指-1指-2指），先单手把左手练成“自动驾驶”。',
-      '右手旋律非常抒情简单，和左手合在一起时，重点盯住每小节第 1 拍对齐即可。',
-      '建议用 65% 速度开等待模式磨一遍，再用 100% 示范感受连绵不断的氛围。',
+      '前四小节左手用 5、2、1、2 指分解和弦，先把四拍弹得一样稳。',
+      '左手继续走，右手长音保持到下一次换音。第 5 小节留意左手指法变化。',
+      '先听示范，找到每小节第一拍，再用节拍模式慢速合手。',
     ],
-    description: '极具久石让与日剧配乐质感的 4-5-3-6-2-5-1 万能催泪走向，左手像雨滴一样轻柔流动，右手娓娓道来。',
+    description: '左手的分解和弦衬托右手长音，第 5 小节把附点节奏带进旋律。',
     notes: buildNotes('rain', [
       // M1: Fmaj7 (F2 C3 F3 C3)
       { midi: 41, startBeat: 0, duration: 1, hand: 'left', clef: 'bass', finger: 5, chordSymbol: 'Fmaj7', hint: '左手如水流均匀起伏' },
@@ -418,7 +419,7 @@ export const REPERTOIRE: Song[] = [
       { midi: 52, startBeat: 15, duration: 1, hand: 'left', clef: 'bass', finger: 2 },
       { midi: 64, startBeat: 12, duration: 3, hand: 'right', clef: 'treble', finger: 2 },
       { midi: 60, startBeat: 15, duration: 1, hand: 'right', clef: 'treble', finger: 1 },
-      // M5: Dm7 (D3 A3 F3 A3 -> comfortable register D2=38 or D3=50, let's use F2/D3 -> D3=50 A2=45? Use D2=38 or D3=50? Keep keyboardRange [40,77], let's do F2=41 or D3=50, F3=53, A3=57 -> clean!)
+      // M5: Dm7 (D3 F3 A3 F3)
       { midi: 50, startBeat: 16, duration: 1, hand: 'left', clef: 'bass', finger: 5, chordSymbol: 'Dm7', hint: '进入收束段 2-5-1' },
       { midi: 53, startBeat: 17, duration: 1, hand: 'left', clef: 'bass', finger: 3 },
       { midi: 57, startBeat: 18, duration: 1, hand: 'left', clef: 'bass', finger: 1 },
@@ -462,13 +463,13 @@ export const REPERTOIRE: Song[] = [
     bpm: 92,
     totalMeasures: 9,
     keyboardRange: [40, 79],
-    skills: ['3/4 拍华尔兹律动', '临时升号 D♯ / G♯', '左右手流畅接力'],
+    skills: ['3/4 拍弱起', '临时升号 D♯ / G♯', '左右手流畅接力'],
     practiceTips: [
-      '右手开头的 E5 – D♯5 交替用 5 指和 4 指轻巧弹奏，手腕保持放松不要紧绷。',
-      '注意这是 3/4 拍（强-弱-弱），左手的三音上行分解（A2-E3-A3 / E2-E3-G♯3）要像温柔的呼吸一样连贯。',
-      '用 A-B 循环反复练前 4 小节，一旦顺手，这首就是最经典的“秀琴曲目”！',
+      '第一小节先数两拍，第三拍进入。右手 5 指弹 E5，4 指弹 D♯5。',
+      '第 2 和第 6 小节的第三拍出现还原号，按白键 D5。',
+      '反复练第 2–3 小节。左手从 A2 弹到 A3 时，右手准备接上 C4。',
     ],
-    description: '每个学钢琴的人清单里都绕不开的经典主题。不仅旋律深入人心，而且完美训练黑键临时升号与左右手无缝接力。',
+    description: '这段 3/4 拍改编保留了主题的弱起和半音交替。练习临时升号、还原号与左右手交接。',
     notes: buildNotes('elise', [
       // M1 pickup-style in 3/4 (beats 0..2.5)
       { midi: 76, startBeat: 2, duration: 0.5, hand: 'right', clef: 'treble', finger: 5, hint: '5指-4指轻巧交替' },
@@ -548,13 +549,13 @@ export const REPERTOIRE: Song[] = [
     bpm: 76,
     totalMeasures: 8,
     keyboardRange: [40, 79],
-    skills: ['G 大调调号（逢 F 升半音）', '流行经典 1-5-8 织体', '低音半音下行线'],
+    skills: ['G 大调调号（逢 F 升半音）', '流行经典 1-5-8 织体', '低音下行线'],
     practiceTips: [
-      '谱首有一个 ♯ 在 F 线上：整首曲子遇到所有的 F 都要弹成黑键 F♯！',
-      '注意第 1→2→3 小节左手的低音线条是 G → F♯ → E 顺滑下行，这是流行情歌最迷人的和声技巧之一。',
-      '试试用纯谱模式（Lv.3）挑战自己是否会忘记把 F 升成 F♯。',
+      '谱首的升号作用于各个八度的 F。这首曲子里的 F 都弹成 F♯。',
+      '单独听前三小节的最低音 G2、F♯2、E2，找到低音下行的位置。',
+      '关掉提示弹第 2 小节，检查两个声部的 F♯ 是否都找对了。',
     ],
-    description: '走出全白键 C 大调的第一步！用优美的 G 大调流行抒情独奏，一口气掌握“调号阅读”和“低音半音阶下行”两大流行秘籍。',
+    description: '在 G 大调中读调号，练习左手跨八度的分解和弦和下行低音线。',
     notes: buildNotes('voyage', [
       // M1: G (G2 D3 G3 D3)
       { midi: 43, startBeat: 0, duration: 1, hand: 'left', clef: 'bass', finger: 5, chordSymbol: 'G', hint: '记住调号：所有 F 弹 F♯' },

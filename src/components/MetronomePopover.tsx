@@ -3,11 +3,10 @@ import { Pause, Play, X } from 'lucide-react'
 import { pianoAudio } from '../lib/pianoAudio'
 
 interface MetronomePopoverProps {
-  open: boolean
   onClose: () => void
 }
 
-export const MetronomePopover: React.FC<MetronomePopoverProps> = ({ open, onClose }) => {
+export const MetronomePopover: React.FC<MetronomePopoverProps> = ({ onClose }) => {
   const [bpm, setBpm] = useState(80)
   const [beatsPerBar, setBeatsPerBar] = useState(4)
   const [running, setRunning] = useState(false)
@@ -16,10 +15,7 @@ export const MetronomePopover: React.FC<MetronomePopoverProps> = ({ open, onClos
   const tapTimesRef = useRef<number[]>([])
 
   useEffect(() => {
-    if (!running) {
-      setActiveBeat(-1)
-      return
-    }
+    if (!running) return
     beatRef.current = 0
     const tick = () => {
       const current = beatRef.current % beatsPerBar
@@ -27,17 +23,14 @@ export const MetronomePopover: React.FC<MetronomePopoverProps> = ({ open, onClos
       pianoAudio.playMetronomeClick(current === 0)
       beatRef.current += 1
     }
-    tick()
+    const first = window.setTimeout(tick, 0)
     const intervalMs = (60 / bpm) * 1000
     const id = window.setInterval(tick, intervalMs)
-    return () => window.clearInterval(id)
-  }, [running, bpm, beatsPerBar])
-
-  useEffect(() => {
-    if (!open && running) {
-      setRunning(false)
+    return () => {
+      window.clearTimeout(first)
+      window.clearInterval(id)
     }
-  }, [open, running])
+  }, [running, bpm, beatsPerBar])
 
   const handleTapTempo = () => {
     const now = performance.now()
@@ -53,14 +46,13 @@ export const MetronomePopover: React.FC<MetronomePopoverProps> = ({ open, onClos
     }
   }
 
-  if (!open) return null
-
   return (
     <div className="fixed top-16 right-4 z-40 w-72 card-surface rounded-2xl p-4 space-y-4">
       <div className="flex items-center justify-between">
         <span className="text-sm font-bold">独立节拍器</span>
         <button
           type="button"
+          aria-label="关闭节拍器"
           onClick={() => {
             setRunning(false)
             onClose()
@@ -75,7 +67,7 @@ export const MetronomePopover: React.FC<MetronomePopoverProps> = ({ open, onClos
       {/* Beat indicator dots */}
       <div className="flex items-center justify-center gap-3 py-1">
         {Array.from({ length: beatsPerBar }).map((_, i) => {
-          const isLit = activeBeat === i
+          const isLit = running && activeBeat === i
           const isAccent = i === 0
           return (
             <div
@@ -97,9 +89,14 @@ export const MetronomePopover: React.FC<MetronomePopoverProps> = ({ open, onClos
       {/* BPM control */}
       <div className="space-y-2">
         <div className="flex items-baseline justify-between">
-          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>速度</span>
+          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            速度
+          </span>
           <span className="text-2xl font-bold font-mono">
-            {bpm} <span className="text-xs font-normal" style={{ color: 'var(--text-muted)' }}>BPM</span>
+            {bpm}{' '}
+            <span className="text-xs font-normal" style={{ color: 'var(--text-muted)' }}>
+              BPM
+            </span>
           </span>
         </div>
         <input

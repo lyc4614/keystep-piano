@@ -1,0 +1,195 @@
+.learn-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.45;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.7rem;
+  padding: 0.55rem 0.85rem;
+  min-height: 2.55rem;
+  cursor: pointer;
+}
+.learn-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.learn-button:hover:not(:disabled) {
+  border-color: var(--accent-rh);
+}
+.learn-button.learn-primary {
+  color: #fff;
+  background: #11634f;
+  border-color: #11634f;
+}
+.learn-button.learn-primary:hover {
+  background: #0e5140;
+}
+.lesson-demo {
+  background: var(--bg-surface-soft);
+  color: var(--text-primary);
+  padding: clamp(14px, 3vw, 22px);
+  border-radius: 1rem;
+}
+.lesson-demo > * + * {
+  margin-top: 0.85rem;
+}
+.lesson-demo h4 {
+  font-size: 1rem;
+  font-weight: 650;
+}
+.lesson-reader nav button[aria-label] {
+  padding: 0.5rem;
+}
+.lesson-reader .text-xs.leading-relaxed {
+  font-size: 0.85rem;
+  line-height: 1.7;
+}
+.learning-score svg {
+  width: 100%;
+  height: auto;
+}
+/* Preserve staff line spacing on phones. Both complete bars fit in their
+   respective scroll positions, and the learner can scroll back for context. */
+.transfer-staff {
+  overflow-x: auto;
+}
+.transfer-staff > div {
+  min-width: min(150%, 500px);
+}
+.learning-stage {
+  border-radius: 1.1rem;
+  margin-bottom: 1rem;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(220px, 30%) auto;
+}
+.learning-stage > header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.55rem;
+  padding: 1.45rem;
+  background-color: var(--bg-surface-soft);
+  border-right: 1px solid var(--border-subtle);
+}
+.learning-stage > div {
+  padding: 0.45rem;
+  align-self: center;
+}
+.learning-stage:has([aria-current='step']) > header {
+  background-color: var(--accent-rh-soft);
+}
+.learning-row {
+  width: 100%;
+  padding: 0.8rem 0.95rem;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  font-size: 0.925rem;
+  gap: 0.85rem;
+  cursor: pointer;
+  color: var(--text-primary);
+  border-radius: 0.7rem;
+}
+.learning-row:not(:first-child) {
+  border-top: 1px solid var(--border-subtle);
+}
+.learning-row > :nth-child(2) {
+  flex: 1;
+}
+.learning-row:hover,
+.learning-row:focus-visible {
+  background: var(--bg-surface-soft);
+}
+.lesson-index {
+  width: 1.8rem;
+  height: 1.8rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font:
+    600 0.8rem ui-monospace,
+    monospace;
+  color: var(--text-secondary);
+  background: var(--bg-surface-soft);
+}
+.learning-row[aria-current] .lesson-index {
+  color: white;
+  background: #11634f;
+}
+.learning-row[aria-current] > :nth-child(2) {
+  font-weight: 650;
+  color: var(--accent-rh);
+}
+.learning-drills button {
+  cursor: pointer;
+}
+.learning-drills button:disabled {
+  cursor: default;
+}
+.learning-drills button[aria-pressed='true'] {
+  color: var(--accent-rh);
+}
+.learning-drills .text-\[11px\] {
+  font-size: 0.77rem;
+}
+.learning-drills [class*='max-w-md'] svg:not(.lucide) {
+  max-width: 100%;
+}
+@media (max-width: 720px) {
+  .learning-stage {
+    grid-template-columns: 1fr;
+  }
+  .learning-stage > header {
+    border: none;
+    padding: 1rem;
+    gap: 0.3rem;
+  }
+  .learning-row {
+    font-size: 0.875rem;
+    padding: 0.75rem 0.5rem;
+    gap: 0.5rem;
+  }
+  .learning-row > svg {
+    display: none;
+  }
+  .learning-drills .card-surface {
+    padding: 0.875rem;
+  }
+  .learning-drills .card-surface > .flex:not(.flex-col) {
+    flex-wrap: wrap;
+  }
+  .learning-tabs button .text-xs {
+    display: none;
+  }
+  .learning-tabs button > :first-child {
+    height: 2rem;
+    width: 2rem;
+  }
+  .learning-tabs button .text-sm {
+    font-size: 0.82rem;
+  }
+  .sight-scopes button {
+    padding: 0.55rem 0.7rem;
+  }
+  .sight-scopes button > :last-child {
+    display: none;
+  }
+  .transfer-trainer > * {
+    margin-block-end: 0.7rem;
+  }
+  .transfer-trainer > :last-child {
+    margin-block-end: 0;
+  }
+}
+[data-theme='night'] .learning-drills button.text-white,
+[data-theme='night'] .learning-tabs button[aria-pressed='true'] > :first-child,
+[data-theme='night'] .lesson-reader button.text-white {
+  color: #14261d;
+}

@@ -8,7 +8,7 @@ interface ActiveVoice {
 
 /**
  * Physically-inspired local Web Audio acoustic & electric piano engine.
- * Works 100% offline with zero external CDN dependencies and instant 0ms latency.
+ * The instruments are synthesized locally. Latency depends on the output device.
  */
 class PianoAudioEngine {
   private ctx: AudioContext | null = null
@@ -141,10 +141,7 @@ class PianoAudioEngine {
     const normPitch = Math.max(0, Math.min(1, (midi - 21) / 87))
 
     // Natural decay time depends on pitch register (bass sustains longer, treble shorter)
-    const decaySec =
-      this.preset === 'ep'
-        ? 2.2 - normPitch * 1.1
-        : 3.4 - normPitch * 2.15
+    const decaySec = this.preset === 'ep' ? 2.2 - normPitch * 1.1 : 3.4 - normPitch * 2.15
 
     const noteGain = ctx.createGain()
     noteGain.gain.setValueAtTime(0.0001, now)
@@ -155,10 +152,7 @@ class PianoAudioEngine {
     const filter = ctx.createBiquadFilter()
     filter.type = 'lowpass'
     const brightFactor = this.preset === 'bright' ? 1.45 : this.preset === 'ep' ? 0.9 : 1.08
-    const peakCutoff = Math.min(
-      14000,
-      Math.max(950, freq * (3.2 + vel * 6.5) * brightFactor)
-    )
+    const peakCutoff = Math.min(14000, Math.max(950, freq * (3.2 + vel * 6.5) * brightFactor))
     const tailCutoff = Math.min(4500, Math.max(420, freq * (1.8 + vel * 1.4) * brightFactor))
     filter.frequency.setValueAtTime(peakCutoff, now)
     filter.frequency.exponentialRampToValueAtTime(tailCutoff, now + Math.min(0.9, decaySec * 0.45))
@@ -219,8 +213,7 @@ class PianoAudioEngine {
             ]
 
       for (const spec of harmonicSpecs) {
-        const partialFreq =
-          spec.n * freq * Math.sqrt(1 + inharmonicity * spec.n * spec.n)
+        const partialFreq = spec.n * freq * Math.sqrt(1 + inharmonicity * spec.n * spec.n)
         if (partialFreq > 15500) continue
 
         const osc = ctx.createOscillator()
@@ -310,6 +303,7 @@ class PianoAudioEngine {
   }
 
   public stopAll(): void {
+    this.sustainActive = false
     for (const voice of this.activeVoices.values()) {
       voice.stop(0.08)
     }
