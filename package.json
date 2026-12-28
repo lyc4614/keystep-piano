@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node --experimental-strip-types --test \"tests/*.test.mjs\"",
     "dev": "vite",
+    "demo": "node --experimental-strip-types scripts/render-demo.mjs",
     "build": "tsc -b && vite build && node scripts/standalone.mjs",
     "check": "npm run lint && npm test && npm run build && node scripts/check-offline.mjs",
     "format": "prettier --write src tests scripts",
@@ -25,6 +26,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "happy-dom": "^21.0.4",
+    "node-web-audio-api": "^2.3.0",
     "oxlint": "^1.98.0",
     "prettier": "^3.10.3",
     "typescript": "~7.1.2",

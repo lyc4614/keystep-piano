@@ -1,7 +1,8 @@
 import React, { useLayoutEffect, useRef } from 'react'
 import { Cable, CheckCircle2, Info, Piano, RefreshCw, Volume2, X } from 'lucide-react'
 import type { MidiDeviceInfo, MidiSupportStatus } from '../lib/midiManager'
-import type { TonePreset } from '../types/music'
+import type { TonePreset, AudioPreferences } from '../types/music'
+import { ToneControls } from './ToneControls'
 import { getLaptopKeyForMidi, getPitchInfo, isBlackKey } from '../lib/musicTheory'
 import { pianoAudio } from '../lib/pianoAudio'
 
@@ -13,12 +14,14 @@ interface MidiModalProps {
   lastMidiNote: { midi: number; velocity: number } | null
   onRetryMidi: () => void
   tonePreset: TonePreset
+  audio: AudioPreferences
+  onAudioChange: (audio: AudioPreferences) => void
   onTonePresetChange: (preset: TonePreset) => void
 }
 
 const TONE_OPTIONS: { id: TonePreset; name: string; desc: string }[] = [
-  { id: 'grand', name: '温润三角琴', desc: '均衡自然，适合练习' },
-  { id: 'bright', name: '清亮流行琴', desc: '起音明亮，旋律清晰' },
+  { id: 'grand', name: '原声三角琴', desc: '立体声实录，温暖柔和' },
+  { id: 'bright', name: '明亮三角琴', desc: '同一台琴，更亮的起音' },
   { id: 'ep', name: '复古电钢 EP', desc: '音色柔和，余韵较长' },
 ]
 
@@ -37,6 +40,8 @@ export const MidiModal: React.FC<MidiModalProps> = ({
   lastMidiNote,
   onRetryMidi,
   tonePreset,
+  audio,
+  onAudioChange,
   onTonePresetChange,
 }) => {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -44,7 +49,10 @@ export const MidiModal: React.FC<MidiModalProps> = ({
     if (!open || !dialog.current) return
     const el = dialog.current
     el.showModal()
-    return () => el.close()
+    return () => {
+      el.close()
+      pianoAudio.stopAll()
+    }
   }, [open])
   if (!open) return null
 
@@ -108,7 +116,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
                   onClick={() => {
                     onTonePresetChange(t.id)
                     pianoAudio.setPreset(t.id)
-                    pianoAudio.playChord([60, 64, 67, 72], 55, 1.0, 0.72)
+                    void pianoAudio.audition('chord')
                   }}
                   className="text-left p-3 rounded-xl border transition-all cursor-pointer"
                   style={{
@@ -126,15 +134,16 @@ export const MidiModal: React.FC<MidiModalProps> = ({
           </div>
         </div>
 
+        <ToneControls preset={tonePreset} audio={audio} onChange={onAudioChange} />
         {/* Web MIDI Status */}
         <div
           className="rounded-xl p-4 border space-y-3"
           style={{ backgroundColor: 'var(--bg-surface-soft)', borderColor: 'var(--border-subtle)' }}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <Piano className="w-4 h-4" />
-              <span>USB-MIDI 电钢琴状态</span>
+              <span>USB-MIDI 电钢琴</span>
             </div>
             {midiStatus !== 'unsupported' && (
               <button
@@ -148,7 +157,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
                 }}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                {midiStatus === 'ready' ? '连接 USB 电钢琴' : '重新扫描'}
+                {midiStatus === 'ready' ? '连接设备' : '重新扫描'}
               </button>
             )}
           </div>
@@ -205,7 +214,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
                 {midiStatus === 'denied'
                   ? '浏览器未授予 MIDI 访问权限（可在地址栏左侧权限图标里重新允许）。'
                   : midiStatus === 'ready'
-                    ? '浏览器支持 Web MIDI 直连。接好电钢琴后点击右上角「连接 USB 电钢琴」即可开启实时判音。'
+                    ? '浏览器支持 Web MIDI 直连。接好电钢琴后点击「连接设备」即可开启实时判音。'
                     : '浏览器已开启 Web MIDI 支持，但暂未检测到接入的电钢琴。'}
               </p>
               <p>

@@ -12,7 +12,7 @@ export function useLearningKeys(onPress: (midi: number) => void) {
   const [pressed, setPressed] = useState(new Set<number>())
 
   const down = (midi: number, midiDevice = false) => {
-    if (!midiDevice) pianoAudio.noteOn(midi, 0.78)
+    if (!midiDevice) pianoAudio.playKey(midi)
     setPressed((prev) => new Set(prev).add(midi))
     judge.current(midi)
   }

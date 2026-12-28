@@ -64,8 +64,9 @@ async function play(seq) {
     })
   }
 }
-async function mount(t) {
+async function mount(t, initial) {
   win.localStorage.clear()
+  if (initial) win.localStorage.setItem('keystep_piano_progress_v2', JSON.stringify(initial))
   const root = createRoot(document.body.appendChild(document.createElement('div')))
   await act(async () => root.render(createElement(StrictMode, null, createElement(App))))
   t.after(async () => {
@@ -105,6 +106,44 @@ test('classroom accepts physical keys and routes into the correct lesson', async
   assert.match(text(), /三个 C 都找到了/)
   await click('标记本课完成')
   assert.deepEqual(profile().completedLessonIds, ['s0-l2'])
+})
+
+test('the daily review starts at the test before showing the lesson or any hints', async (t) => {
+  const { createDefaultProgress } = await vite.ssrLoadModule('/src/lib/storage.ts')
+  const previous = new Date()
+  previous.setDate(previous.getDate() - 1)
+  const first = {
+    lessonId: 's0-l2',
+    correct: 3,
+    total: 3,
+    passed: true,
+    assisted: false,
+    at: previous.toISOString(),
+  }
+  await mount(t, { ...createDefaultProgress(), completedLessonIds: ['s0-l2'], lessonAttempts: [first] })
+  await click(/复测 · 在黑键旁/)
+  assert.equal(button('看提示').disabled, false)
+  assert.doesNotMatch(text(), /标记本课完成/)
+  await play('iqz')
+  assert.equal(profile().lessonAttempts.length, 2)
+  await click('今日练琴')
+  assert.match(text(), /3 天后复测/)
+  assert.match(text(), /隔天保持 1 课/)
+})
+
+test('touch and release preferences survive changes to the device dialog without scoring live keys', async (t) => {
+  await mount(t)
+  await click('试弹前两小节')
+  await click('MIDI 与音色')
+  await click('轻柔')
+  await act(async () => document.querySelector('.tone-settings input[type=checkbox]').click())
+  await play('eerttrew')
+  assert.equal(profile().history.length, 0)
+  assert.equal(profile().audio.touch, 'soft')
+  assert.equal(profile().audio.keyNoise, false)
+  await click('关闭设备设置')
+  await play('eerttrew')
+  assert.equal(profile().history[0].accuracy, 100)
 })
 
 test('library favourites persist and G2 is accessible in the beginner two-hand song', async (t) => {
@@ -182,4 +221,100 @@ test('legacy backups restore through the real file input, with user confirmation
   })
   assert.deepEqual(profile().completedLessonIds, ['s0-l1'])
   assert.equal(document.documentElement.dataset.theme, 'night')
+})
+
+test('guided lesson checks never count as an independent pass, and a fresh variant can be passed', async (t) => {
+  await mount(t)
+  await click('学习路线')
+  await click('从第一课开始')
+  await click('下一课')
+  await click('开始小测')
+  await click('看提示')
+  await play('qzi')
+  assert.deepEqual(profile().completedLessonIds, [])
+  assert.equal(profile().lessonAttempts.length, 1)
+  assert.equal(profile().lessonAttempts[0].assisted, true)
+  assert.equal(profile().lessonAttempts[0].passed, true)
+  await click('独立再测')
+  await play('iqz')
+  assert.deepEqual(profile().completedLessonIds, ['s0-l2'])
+  assert.equal(profile().lessonAttempts.length, 2)
+  assert.equal(profile().lessonAttempts[0].assisted, false)
+  assert.match(text(), /独立过关/)
+})
+
+test('wrong finger pattern gives specific feedback, and repeating the same exercise is guided', async (t) => {
+  await mount(t)
+  await click('学习路线')
+  await click('从第一课开始')
+  await click('下一课')
+  await click('下一课')
+  await click('直接小测')
+  await play('qwetrewt')
+  assert.equal(profile().lessonAttempts[0].correct, 7)
+  assert.match(text(), /应弹 C4，弹了 G4/)
+  await click('带提示重练原题')
+  await play('qwetrewq')
+  assert.equal(profile().lessonAttempts[0].correct, 8)
+  assert.equal(profile().lessonAttempts[0].assisted, true)
+  assert.deepEqual(profile().completedLessonIds, [])
+})
+
+test('the half-beat lesson marks hints requested during the count-in as guided', async (t) => {
+  await mount(t)
+  await click('学习路线')
+  await click(/八分音符和切分节奏/)
+  await click('直接小测')
+  let now = 0
+  const scheduled = []
+  t.mock.method(performance, 'now', () => now)
+  t.mock.method(window, 'setTimeout', (fn, delay) => {
+    scheduled.push([fn, delay])
+    return scheduled.length
+  })
+  await click('开始四拍预备')
+  await click('看提示')
+  await act(async () => {
+    for (const [fn, delay] of scheduled) {
+      now = delay
+      fn()
+      if ([3200, 3600, 4400, 4800, 5600].includes(now)) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }))
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true }))
+      }
+    }
+  })
+  assert.equal(profile().lessonAttempts[0].correct, 5)
+  assert.equal(profile().lessonAttempts[0].assisted, true)
+  assert.equal(profile().lessonAttempts[0].passed, true)
+  assert.deepEqual(profile().completedLessonIds, [])
+})
+
+test('blind listening keeps answers locked while loading and cancels a pending preview on exit', async (t) => {
+  await mount(t)
+  await click('学习路线')
+  await click('从第一课开始')
+  await click('直接小测')
+  const { pianoAudio } = await vite.ssrLoadModule('/src/lib/pianoAudio.ts')
+  let pending = false,
+    cancel
+  t.mock.method(pianoAudio, 'ensureContext', () => ({}))
+  t.mock.method(pianoAudio, 'preview', (notes) => {
+    assert.equal(notes.length, 2)
+    pending = true
+    return new Promise((resolve) => {
+      cancel = () => resolve(false)
+    })
+  })
+  t.mock.method(pianoAudio, 'stopAll', () => {
+    if (pending) cancel()
+    pending = false
+  })
+  await click('播放本题')
+  assert.ok(pending)
+  assert.equal(button('第一个更响').disabled, true)
+  assert.equal(button('正在播放').disabled, true)
+  await click('返回本课')
+  assert.ok(!pending)
+  assert.deepEqual(profile().lessonAttempts, [])
 })

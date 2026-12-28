@@ -47,6 +47,13 @@ async function waitFor(check) {
 }
 try {
   await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
+  assert.equal(Object.keys(win.keyStepGrand).length, 103)
+  for (const [id, recording] of Object.entries(win.keyStepGrand)) {
+    assert.deepEqual(
+      Buffer.from(recording, 'base64'),
+      await readFile(new URL('grand/' + id + '.mp3', artifact))
+    )
+  }
   const findStart = () =>
     [...document.querySelectorAll('button')].find((b) => b.textContent === '试弹前两小节')
   await waitFor(findStart)

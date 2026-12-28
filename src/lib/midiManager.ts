@@ -10,7 +10,7 @@ export interface MidiDeviceInfo {
 export interface MidiListener {
   onNoteOn?: (midi: number, velocity: number) => void
   onNoteOff?: (midi: number) => void
-  onSustain?: (active: boolean) => void
+  onSustain?: (depth: number) => void
   onDevicesChange?: (devices: MidiDeviceInfo[], status: MidiSupportStatus) => void
 }
 
@@ -129,13 +129,12 @@ class MidiManager {
     const d2 = data.length > 2 ? data[2] : 0
 
     if (status === 0x90 && d2 > 0) {
-      const velocity = Math.max(0.15, d2 / 127)
+      const velocity = d2 / 127
       this.listeners.forEach((l) => l.onNoteOn?.(d1, velocity))
     } else if (status === 0x80 || (status === 0x90 && d2 === 0)) {
       this.listeners.forEach((l) => l.onNoteOff?.(d1))
     } else if (status === 0xb0 && d1 === 64) {
-      const active = d2 >= 64
-      this.listeners.forEach((l) => l.onSustain?.(active))
+      this.listeners.forEach((l) => l.onSustain?.(d2 / 127))
     }
   }
 

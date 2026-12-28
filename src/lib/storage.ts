@@ -1,4 +1,10 @@
-import type { DailyChecklist, PracticeSession, SongProgress, UserProgress } from '../types/music'
+import type {
+  DailyChecklist,
+  LessonAttempt,
+  PracticeSession,
+  SongProgress,
+  UserProgress,
+} from '../types/music'
 import { getTodayKey } from './musicTheory.ts'
 import { REPERTOIRE } from '../data/repertoire.ts'
 import { ALL_LESSONS } from '../data/curriculum.ts'
@@ -18,6 +24,8 @@ export function createDefaultProgress(): UserProgress {
     transfers: [],
     dailySeconds: {},
     completedLessonIds: [],
+    lessonAttempts: [],
+    audio: { volume: 85, room: 18, touch: 'balanced', keyNoise: true },
     songStats: {},
     dailyMinutesByDate: {},
     dailyChecklistByDate: {},
@@ -63,6 +71,7 @@ function validSession(s: PracticeSession) {
     ) &&
     typeof s.mastered === 'boolean' &&
     typeof s.fullSong === 'boolean' &&
+    (s.onTime === undefined || (Number.isInteger(s.onTime) && s.onTime >= 0 && s.onTime <= s.correct)) &&
     s.target > 0 &&
     s.accuracy <= 100 &&
     s.speed <= 1.2 &&
@@ -71,6 +80,80 @@ function validSession(s: PracticeSession) {
       (v) => Number.isFinite(v) && v >= 0
     )
   )
+}
+
+function recentAttempts(entries: LessonAttempt[]) {
+  const counts = new Map<string, number>()
+  const days = new Map<string, Map<string, LessonAttempt>>()
+  const keep = new Set<LessonAttempt>()
+  const sorted = entries
+    .filter(
+      (a) =>
+        a &&
+        lessons.has(a.lessonId) &&
+        typeof a.at === 'string' &&
+        Number.isFinite(Date.parse(a.at)) &&
+        Number.isInteger(a.total) &&
+        a.total > 0 &&
+        a.total <= 128 &&
+        Number.isInteger(a.correct) &&
+        a.correct >= 0 &&
+        a.correct <= a.total &&
+        typeof a.passed === 'boolean' &&
+        typeof a.assisted === 'boolean'
+    )
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  // Retain first and last attempts from earlier study days even after
+  // many repeats. Retention is decided by the first attempt on a due date.
+  for (const a of sorted) {
+    const n = counts.get(a.lessonId) || 0
+    if (n < 30) keep.add(a)
+    counts.set(a.lessonId, n + 1)
+    const lessonDays = days.get(a.lessonId) ?? new Map<string, LessonAttempt>()
+    days.set(a.lessonId, lessonDays)
+    const d = dateKey(new Date(a.at))
+    if (!lessonDays.has(d)) {
+      if (lessonDays.size >= 60) continue
+      keep.add(a)
+    }
+    lessonDays.set(d, a)
+  }
+  for (const rows of days.values()) for (const first of rows.values()) keep.add(first)
+  return sorted
+    .filter((a) => keep.has(a))
+    .map(({ lessonId, at, correct, total, passed, assisted, variant }) => ({
+      lessonId,
+      ...(variant != null && Number.isSafeInteger(variant) && variant >= 0 ? { variant } : {}),
+      at,
+      correct,
+      total,
+      passed,
+      assisted,
+    }))
+}
+
+// Keep the most recent 100 runs for immediate feedback plus earlier daily
+// benchmarks so practising a short loop cannot erase the comparison period.
+function recentRuns(entries: PracticeSession[]) {
+  if (entries.length <= 100) return entries
+  const first = new Map<string, PracticeSession>()
+  for (const s of entries) {
+    if (!s.fullSong || s.fromSeek || s.mode !== 'playalong') continue
+    const key = [dateKey(new Date(s.at)), s.songId, s.hand, s.guide, s.speed, s.target].join('/')
+    if (first.size < 400 || first.has(key)) first.set(key, s)
+  }
+  const benchmarks = new Set(first.values())
+  return entries.filter((s, i) => i < 100 || benchmarks.has(s))
+}
+
+export function recordLesson(p: UserProgress, attempt: LessonAttempt): UserProgress {
+  const lessonAttempts = recentAttempts([attempt, ...p.lessonAttempts])
+  if (!lessonAttempts.some((a) => a.lessonId === attempt.lessonId && a.at === attempt.at)) return p
+  const completedLessonIds =
+    attempt.passed && !attempt.assisted && !p.completedLessonIds.includes(attempt.lessonId)
+      ? [...p.completedLessonIds, attempt.lessonId]
+      : p.completedLessonIds
+  return mark({ ...p, lessonAttempts, completedLessonIds }, 'lesson')
 }
 
 // Migrate verified fields only. V1 merged partial and full runs, so keep the score as history.
@@ -88,6 +171,14 @@ export function parseProgress(raw: string): UserProgress {
     throw new Error('无法识别这个文件。请使用拾键导出的学习记录。')
   }
   const result = createDefaultProgress()
+  if (Array.isArray(p.lessonAttempts)) result.lessonAttempts = recentAttempts(p.lessonAttempts)
+  if (p.audio) {
+    const { volume, room, touch, keyNoise } = p.audio
+    if (Number.isFinite(volume)) result.audio.volume = number(volume, 100)
+    if (Number.isFinite(room)) result.audio.room = number(room, 100)
+    if (touch === 'soft' || touch === 'firm') result.audio.touch = touch
+    if (typeof keyNoise === 'boolean') result.audio.keyNoise = keyNoise
+  }
   result.completedLessonIds = [...new Set(p.completedLessonIds.filter((id) => lessons.has(id)))]
   if (Array.isArray(p.favoriteSongIds))
     result.favoriteSongIds = [...new Set(p.favoriteSongIds.filter((id) => songs.has(id)))]
@@ -109,7 +200,7 @@ export function parseProgress(raw: string): UserProgress {
     if (!old && s.bestFullAccuracy != null) stat.bestFullAccuracy = number(s.bestFullAccuracy, 100)
     result.songStats[id] = stat
   }
-  if (Array.isArray(p.history)) result.history = p.history.filter(validSession).slice(0, 100)
+  if (Array.isArray(p.history)) result.history = recentRuns(p.history.filter(validSession))
   if (Array.isArray(p.transfers))
     result.transfers = p.transfers
       .filter(
@@ -122,7 +213,7 @@ export function parseProgress(raw: string): UserProgress {
           t.correct >= 0 &&
           t.correct <= t.total
       )
-      .slice(0, 100)
+      .slice(0, 1000)
   const sight = p.sightReadingStats
   result.sightReadingStats = {
     total: number(sight.total),
@@ -206,7 +297,7 @@ export function recordSong(
     stat.bestFullAccuracy = Math.max(prev?.bestFullAccuracy || 0, s.accuracy)
   return mark(
     addTime(
-      { ...p, songStats: { ...p.songStats, [s.songId]: stat }, history: [s, ...p.history].slice(0, 100) },
+      { ...p, songStats: { ...p.songStats, [s.songId]: stat }, history: recentRuns([s, ...p.history]) },
       seconds,
       day
     ),
@@ -235,7 +326,9 @@ export function getStreakDays(p: UserProgress, today = new Date()) {
   const d = new Date(today)
   for (let i = 0; i < 3660; i++) {
     const k = dateKey(d)
-    if (p.dailyMinutesByDate[k] || p.dailySeconds[k]) streak++
+    const checks = p.dailyChecklistByDate[k]
+    if (p.dailyMinutesByDate[k] || p.dailySeconds[k] || checks?.drill || checks?.song || checks?.lesson)
+      streak++
     else if (i) break
     d.setDate(d.getDate() - 1)
   }

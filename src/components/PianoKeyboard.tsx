@@ -25,6 +25,37 @@ interface PianoKeyboardProps {
   onKeyUp?: (midi: number) => void
 }
 
+// Keep the two-octave classroom exercise playable without panning to find C5.
+// The row break follows B3, so a black-key pair is never split across rows.
+export function LessonKeyboard(props: PianoKeyboardProps) {
+  const box = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useLayoutEffect(() => {
+    const node = box.current
+    if (!node) return
+    const update = () => setNarrow(node.clientWidth > 0 && node.clientWidth < 510)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  const split = narrow && props.startMidi === 48 && props.endMidi === 76
+  return (
+    <div ref={box} className={split ? 'lesson-octaves' : ''}>
+      {split ? (
+        <>
+          <span>低音区</span>
+          <PianoKeyboard {...props} endMidi={59} />
+          <span>向上接着弹</span>
+          <PianoKeyboard {...props} startMidi={60} />
+        </>
+      ) : (
+        <PianoKeyboard {...props} />
+      )}
+    </div>
+  )
+}
+
 export const PianoKeyboard: React.FC<PianoKeyboardProps> = ({
   startMidi = 48, // C3
   endMidi = 84, // C6

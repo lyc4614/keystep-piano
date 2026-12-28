@@ -241,6 +241,7 @@ export class PracticeTake {
         speed,
         accuracy,
         correct,
+        ...(mode === 'playalong' ? { onTime } : {}),
         wrong,
         start: Math.floor(this.plan.start / meter) + 1,
         end: settings.end,

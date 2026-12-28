@@ -15,15 +15,20 @@ import {
   Volume2,
 } from 'lucide-react'
 import { ALL_LESSONS, CURRICULUM } from '../data/curriculum'
-import type { DrillTab, LessonBlock, PracticePreset } from '../types/music'
+import type { DrillTab, LessonBlock, LessonAttempt, PracticePreset } from '../types/music'
+import { lessonSkills } from '../data/lessonChallenges'
+import { LessonLab } from './LessonLab'
 import { pianoAudio } from '../lib/pianoAudio'
 import { GrandStaff } from './GrandStaff'
-import { PianoKeyboard } from './PianoKeyboard'
+import { LessonKeyboard as LessonKeys, PianoKeyboard } from './PianoKeyboard'
 import { getPitchInfo } from '../lib/musicTheory'
 import { useDemoQueue, useLearningKeys } from './useLearningKeys'
 import './learning.css'
 
 interface RoadmapViewProps {
+  startInLab?: boolean
+  attempts: LessonAttempt[]
+  onAttempt: (result: LessonAttempt) => void
   completedLessonIds: string[]
   selectedLessonId: string | null
   onSelectLesson: (lessonId: string | null) => void
@@ -176,7 +181,7 @@ function LessonKeyboard({ block }: { block: KeyboardBlock }) {
       </div>
       <p className="text-sm text-[var(--text-secondary)]">{block.description}</p>
       <div className={block.range[1] - block.range[0] <= 7 ? 'max-w-md mx-auto' : ''}>
-        <PianoKeyboard
+        <LessonKeys
           compact
           startMidi={block.range[0]}
           endMidi={block.range[1]}
@@ -498,6 +503,9 @@ const studies: Record<string, PracticePreset> = {
 }
 
 export const RoadmapView: React.FC<RoadmapViewProps> = ({
+  startInLab,
+  attempts,
+  onAttempt,
   completedLessonIds,
   selectedLessonId,
   onSelectLesson,
@@ -505,11 +513,21 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
   onOpenSong,
   onOpenDrill,
 }) => {
+  const [exam, setExam] = useState<string | null>(startInLab ? selectedLessonId : null)
+  const passed = new Set(
+    ALL_LESSONS.filter((l) => {
+      const latest = attempts.find((a) => a.lessonId === l.id)
+      return latest?.passed && !latest.assisted
+    }).map((l) => l.id)
+  )
   const open = (lessonId: string | null) => {
+    setExam(null)
+    pianoAudio.stopAll()
     onSelectLesson(lessonId)
     window.scrollTo({ top: 0 })
   }
-  const recommended = ALL_LESSONS.find((l) => !completedLessonIds.includes(l.id))
+  const recommended =
+    ALL_LESSONS.find((l) => !completedLessonIds.includes(l.id)) ?? ALL_LESSONS.find((l) => !passed.has(l.id))
   const lesson = ALL_LESSONS.find((l) => l.id === selectedLessonId)
   const count = ALL_LESSONS.filter((l) => completedLessonIds.includes(l.id)).length
 
@@ -520,6 +538,26 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
     const link = lesson.practiceLink
     const next = ALL_LESSONS[index + 1]
     const prev = ALL_LESSONS[index - 1]
+    const prior = attempts.filter((a) => a.lessonId === lesson.id)
+    const latest = prior[0]
+    const skill = lessonSkills[lesson.id]
+    const enter = () => {
+      pianoAudio.stopAll()
+      setExam(lesson.id)
+      window.scrollTo({ top: 0 })
+    }
+    if (exam === lesson.id)
+      return (
+        <LessonLab
+          key={lesson.id}
+          lesson={lesson}
+          variant={latest?.variant != null ? latest.variant + 1 : prior.filter((a) => !a.assisted).length}
+          onAttempt={onAttempt}
+          onClose={() => open(lesson.id)}
+          nextTitle={next?.title}
+          onContinue={() => open(next?.id ?? null)}
+        />
+      )
     const preset: PracticePreset = {
       hand: 'both',
       guide: 'landmark',
@@ -585,9 +623,10 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
               {done && (
                 <span className="inline-flex items-center gap-1">
                   <CheckCircle2 size={14} />
-                  已学完
+                  已学
                 </span>
               )}
+              {passed.has(lesson.id) && <span className="lab-eyebrow">独立过关</span>}
             </div>
             <h2 className="text-2xl sm:text-3xl font-bold font-serif-editorial">{lesson.title}</h2>
             <p className="text-sm leading-relaxed text-[var(--text-secondary)]">{lesson.summary}</p>
@@ -599,10 +638,36 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
                 </span>
               ))}
             </div>
+            <div className="lab-caption">
+              <span>
+                {latest
+                  ? '上次' +
+                    (latest.assisted ? '提示练习' : '独立小测') +
+                    ' · ' +
+                    latest.correct +
+                    ' / ' +
+                    latest.total
+                  : skill.kind + '小测 · ' + skill.title}
+              </span>
+              <button className="learn-button" onClick={enter}>
+                直接小测 <ArrowRight size={15} />
+              </button>
+            </div>
           </header>
           {lesson.blocks.map((block, i) => (
             <LessonBlockRenderer key={lesson.id + i} block={block} />
           ))}
+          <section className="lab-entry">
+            <div>
+              <span className="lab-eyebrow">{skill.kind} · 本课小测</span>
+              <h3>{skill.title}</h3>
+              <p>{latest && (!latest.passed || latest.assisted) ? skill.repair : skill.away}</p>
+            </div>
+            <button className="learn-button learn-primary" onClick={enter}>
+              {passed.has(lesson.id) ? '独立再测' : '开始小测'}
+              <ArrowRight size={15} />
+            </button>
+          </section>
           {link && (
             <section className="lesson-demo">
               <h4>{independent ? '从听到读，试试这一段' : '把这一课用起来'}</h4>
@@ -657,6 +722,7 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
               </div>
             </section>
           )}
+          <p className="lab-sub">自行标记只记录学习进度。独立完成小测且全部答对，才会显示独立过关。</p>
           <div className="flex flex-wrap justify-between items-center gap-3 border-t border-[var(--border-subtle)] pt-5">
             <button
               className="learn-button"
@@ -682,7 +748,7 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
         <div className="space-y-2">
           <h2 className="font-serif-editorial text-3xl font-bold">学习路线</h2>
           <p className="text-sm text-[var(--text-secondary)]">
-            从第一个音到独立读谱 · 已学 {count} / {ALL_LESSONS.length} 课
+            已学 {count} / {ALL_LESSONS.length} 课 · 独立过关 {passed.size} 课
           </p>
         </div>
         <button
@@ -699,7 +765,7 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
             <header>
               <div className="flex items-center gap-3 text-xs font-medium text-[var(--text-secondary)]">
                 <span className="font-mono font-semibold text-[var(--accent-rh)]">阶段 0{i + 1}</span>
-                {completed} / {stage.lessons.length} 课
+                已学 {completed} / {stage.lessons.length} 课
               </div>
               <h3 className="font-serif-editorial text-xl font-bold">{stage.title}</h3>
               <p className="text-sm leading-relaxed text-[var(--text-secondary)]">{stage.outcome}</p>
@@ -708,6 +774,16 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
               {stage.lessons.map((l) => {
                 const done = completedLessonIds.includes(l.id)
                 const active = l === recommended
+                const result = attempts.find((a) => a.lessonId === l.id)
+                const status = passed.has(l.id)
+                  ? '独立过关'
+                  : result?.assisted && result.passed
+                    ? '提示通过'
+                    : result
+                      ? '建议巩固'
+                      : done
+                        ? '已学 · 待测'
+                        : ''
                 return (
                   <button
                     key={l.id}
@@ -718,7 +794,17 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
                     <span className="lesson-index">
                       {done ? <Check size={16} aria-label="已完成" /> : l.order}
                     </span>
-                    <span className="font-medium">{l.title}</span>
+                    <span className="font-medium">
+                      {l.title}
+                      <small className="lab-row">
+                        {lessonSkills[l.id].kind} · {lessonSkills[l.id].title}
+                      </small>
+                    </span>
+                    {status && (
+                      <span className="lab-badge" data-pass={passed.has(l.id)}>
+                        {status}
+                      </span>
+                    )}
                     {active && (
                       <span className="hidden sm:inline text-xs text-[var(--accent-rh)]">下一课</span>
                     )}

@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useReducer } from 'react'
 import { midiManager } from '../lib/midiManager'
 import { getLaptopKey, LAPTOP_KEY_OFFSETS } from '../lib/musicTheory'
 import { pianoAudio } from '../lib/pianoAudio'
+import { expression } from '../lib/interpretation'
 import { buildPlan, PracticeTake, type PracticeSettings, type Review } from '../lib/practice'
 import type { PracticeSession, Song } from '../types/music'
 
@@ -70,6 +71,10 @@ function createPlayer(
   function pause() {
     if (state.phase !== 'playing') return
     elapsed = time() - origin
+    // The scheduled notes just ahead of the playhead are cancelled on pause.
+    const section = state.take.plan
+    const next = section.backing.findIndex((n) => n.startBeat > section.start + elapsed / beatMs)
+    backingCursor = next < 0 ? section.backing.length : next
     collectTicks()
     cancelAnimationFrame(frame)
     state.phase = 'paused'
@@ -142,18 +147,34 @@ function createPlayer(
         pianoAudio.playMetronomeClick(ms < 0 ? state.countIn === meter : whole % meter === 0)
       }
     }
-    while (backingCursor < section.backing.length && section.backing[backingCursor].startBeat <= beat) {
+    // Queue a short horizon against the audio clock instead of relying on
+    // frames to land exactly on beats. The score and judge still follow now.
+    while (
+      backingCursor < section.backing.length &&
+      section.backing[backingCursor].startBeat <= beat + 110 / beatMs
+    ) {
       const n = section.backing[backingCursor++]
-      const duration = Math.min(end, n.startBeat + n.duration) - beat
+      const { velocity, length } = expression(song, n)
+      const duration = Math.min(end, n.startBeat + length) - Math.max(beat, n.startBeat)
       if (duration > 0)
-        pianoAudio.noteOn(n.midi, n.hand === 'right' ? 0.75 : 0.55, ((duration * beatMs) / 1000) * 0.94)
+        pianoAudio.schedule(
+          [
+            {
+              midi: n.midi,
+              velocity,
+              duration: (duration * beatMs) / 1000,
+              at: Math.max(0, ((n.startBeat - beat) * beatMs) / 1000),
+            },
+          ],
+          0
+        )
     }
     render()
     frame = requestAnimationFrame(tick)
   }
 
   function noteDown(midi: number, fromMidi = false) {
-    if (!fromMidi) pianoAudio.noteOn(midi, 0.78)
+    if (!fromMidi) pianoAudio.playKey(midi)
     state.pressed.add(midi)
     render()
     if (mode === 'wait' && state.phase === 'ready') play()

@@ -29,6 +29,7 @@ import { REPERTOIRE } from '../data/repertoire'
 import { blankDay, getStreakDays, parseProgress, recentDays } from '../lib/storage'
 import { clock, makePlan, rate, retryPreset, titleOf } from '../lib/plan'
 import { ConcertArt } from './ConcertArt'
+import { ProgressReview } from './ProgressReview'
 import { usePreview } from './usePreview'
 import './dashboard.css'
 
@@ -40,7 +41,7 @@ interface Props {
   addMinutes: () => void
   onGoal: (n: UserProgress['goal']) => void
   onOpenSong: (id: string, preset?: PracticePreset) => void
-  onOpenLesson: (id: string | null) => void
+  onOpenLesson: (id: string | null, assessment?: boolean) => void
   onOpenDrill: (id: DrillTab) => void
   onLibrary: () => void
   onRestore: (p: UserProgress) => void
@@ -166,8 +167,20 @@ function Goal({ progress: p, elapsed, running, toggleTimer, addMinutes, onGoal }
 export function DashboardView(props: Props) {
   const { progress: p, onOpenSong, onOpenDrill, onOpenLesson } = props
   const { playing, toggle } = usePreview()
-  const { song, weak, lesson, minutes, drill, warmup, detail, preset, beginner, challenge, mastered } =
-    makePlan(p)
+  const {
+    song,
+    weak,
+    lesson,
+    review,
+    minutes,
+    drill,
+    warmup,
+    detail,
+    preset,
+    beginner,
+    challenge,
+    mastered,
+  } = makePlan(p)
   const [d] = useState(() => new Date())
   const day = p.dailyChecklistByDate[getTodayKey()] ?? blankDay
   const stage = CURRICULUM.find((s) => s.id === lesson?.stageId)
@@ -200,12 +213,14 @@ export function DashboardView(props: Props) {
       checked: day.song,
     },
     {
-      label: lesson?.title || '自由复习',
-      info: lesson
-        ? '第 ' + (ALL_LESSONS.indexOf(lesson) + 1) + ' 课 · ' + stage?.title
-        : '回顾五个阶段的练习要点',
+      label: review ? '复测 · ' + lesson?.title : lesson?.title || '自由复习',
+      info: review
+        ? review.reason
+        : lesson
+          ? '第 ' + (ALL_LESSONS.indexOf(lesson) + 1) + ' 课 · ' + stage?.title
+          : '回顾五个阶段的练习要点',
       icon: BookOpen,
-      action: () => onOpenLesson(lesson?.id || null),
+      action: () => onOpenLesson(lesson?.id || null, !!review),
       checked: day.lesson,
     },
   ]
@@ -327,6 +342,7 @@ export function DashboardView(props: Props) {
           </button>
         </section>
       </div>
+      <ProgressReview progress={p} onOpenLesson={(id) => onOpenLesson(id, true)} onOpenDrill={onOpenDrill} />
       {next && (
         <section className="ks-card recent-list">
           <div className="line-title">

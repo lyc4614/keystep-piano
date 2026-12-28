@@ -4,6 +4,7 @@ import { ALL_LESSONS } from '../data/curriculum.ts'
 import { getPitchInfo } from './musicTheory.ts'
 import { availableHands } from './practice.ts'
 import { mostMissedPitch } from './learningExercises.ts'
+import { nextReview } from './retention.ts'
 
 export const firstPhrase: PracticePreset = { mode: 'wait', hand: 'right', start: 1, end: 2, guide: 'full' }
 export const titleOf = (id: string) => getSongById(id).title.split(' · ')[0]
@@ -14,7 +15,7 @@ export const clock = (n: number) =>
 export function weakSpots(history: PracticeSession[]) {
   const spots = new Map<string, PracticeSession>()
   // A clean retry clears only the measures and skills actually replayed.
-  for (const s of [...history].reverse()) {
+  for (const s of history.slice(0, 100).reverse()) {
     const song = getSongById(s.songId)
     if (!s.fromSeek && s.accuracy >= 90 && !s.missed && !s.wrong && !s.weakMeasure) {
       for (const [key, w] of spots) {
@@ -52,7 +53,10 @@ export function retryPreset(s: PracticeSession): PracticePreset {
 }
 
 export function makePlan(p: UserProgress) {
-  const lesson = ALL_LESSONS.find((l) => !p.completedLessonIds.includes(l.id))
+  const review = nextReview(p)
+  const lesson = review
+    ? ALL_LESSONS.find((l) => l.id === review.lessonId)
+    : ALL_LESSONS.find((l) => !p.completedLessonIds.includes(l.id))
   const weak = weakSpots(p.history)
   const recent = p.history[0]
   const todaySong = weak[0]?.songId ?? p.activeSongId
@@ -95,6 +99,7 @@ export function makePlan(p: UserProgress) {
     beginner,
     weak,
     lesson,
+    review,
     drill,
     warmup,
     detail,

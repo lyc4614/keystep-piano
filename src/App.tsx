@@ -3,6 +3,7 @@ import { AudioLines, Cable, CircleGauge, LibraryBig, Moon, Piano, Sun, BookOpen,
 import type { AppTab, DrillTab, PracticePreset, PracticeSession, UserProgress } from './types/music'
 import { getSongById } from './data/repertoire'
 import { pianoAudio } from './lib/pianoAudio'
+import { grandBank } from './lib/grandBank'
 import { midiManager, type MidiDeviceInfo, type MidiSupportStatus } from './lib/midiManager'
 import {
   addTime,
@@ -10,6 +11,7 @@ import {
   loadProgress,
   mark,
   recordSong,
+  recordLesson,
   saveProgress,
   parseProgress,
   PROGRESS_KEY,
@@ -36,6 +38,7 @@ export function App() {
   const [progress, setProgress] = useState(loadProgress)
   const [activeTab, setTab] = useState<AppTab>('dashboard')
   const [lesson, setLesson] = useState<string | null>(null)
+  const [startInLab, setStartInLab] = useState(false)
   const [drill, setDrill] = useState<DrillTab>('sight')
   const [preset, setPreset] = useState<PracticePreset>()
   const [standMode, setStand] = useState(false)
@@ -56,7 +59,14 @@ export function App() {
   }, [progress.theme])
   useEffect(() => {
     pianoAudio.setPreset(progress.tonePreset)
-  }, [progress.tonePreset])
+    if (progress.tonePreset !== 'ep') {
+      grandBank.boot()
+      if (devices.length) grandBank.expand()
+    }
+  }, [progress.tonePreset, devices.length])
+  useEffect(() => {
+    pianoAudio.configure(progress.audio)
+  }, [progress.audio])
   useEffect(() => {
     const success = synced.current === progress || saveProgress(progress)
     if (success !== saved) queueMicrotask(() => setSaved(success))
@@ -88,7 +98,7 @@ export function App() {
         setStatus(state)
       },
       onNoteOn: (midi, velocity) => {
-        pianoAudio.noteOn(midi, velocity)
+        pianoAudio.playKey(midi, velocity)
         setLastNote({ midi, velocity })
       },
       onNoteOff: (midi) => pianoAudio.noteOff(midi),
@@ -139,7 +149,8 @@ export function App() {
     setDrill(tab)
     navigate('drills')
   }
-  function openLesson(id: string | null) {
+  function openLesson(id: string | null, assessment = false) {
+    setStartInLab(assessment)
     setLesson(id)
     navigate('roadmap')
   }
@@ -201,7 +212,7 @@ export function App() {
   const onTransfer = useCallback((correct: number, total: number) => {
     const at = new Date().toISOString()
     setProgress((p) =>
-      mark({ ...p, transfers: [{ correct, total, at }, ...p.transfers].slice(0, 100) }, 'drill')
+      mark({ ...p, transfers: [{ correct, total, at }, ...p.transfers].slice(0, 1000) }, 'drill')
     )
   }, [])
   const isStand = activeTab === 'studio' && standMode
@@ -250,7 +261,7 @@ export function App() {
                 }}
               >
                 <Cable size={17} />
-                <span>{devices.length ? '已连接' : 'MIDI'}</span>
+                <span>{devices.length ? '已连接' : '音色 · MIDI'}</span>
                 {devices.length > 0 && <i />}
               </button>
               <button
@@ -296,6 +307,9 @@ export function App() {
         )}
         {activeTab === 'roadmap' && (
           <RoadmapView
+            startInLab={startInLab}
+            attempts={progress.lessonAttempts}
+            onAttempt={(result) => setProgress((p) => recordLesson(p, result))}
             completedLessonIds={progress.completedLessonIds}
             selectedLessonId={lesson}
             onSelectLesson={setLesson}
@@ -362,6 +376,8 @@ export function App() {
         midiDevices={devices}
         lastMidiNote={lastNote}
         onRetryMidi={() => void midiManager.retry()}
+        audio={progress.audio}
+        onAudioChange={(audio) => setProgress((p) => ({ ...p, audio }))}
         tonePreset={progress.tonePreset}
         onTonePresetChange={(tonePreset) => setProgress((p) => ({ ...p, tonePreset }))}
       />

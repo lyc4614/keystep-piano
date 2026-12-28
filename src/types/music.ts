@@ -25,6 +25,7 @@ export interface PracticeSession {
   speed: number
   accuracy: number
   correct: number
+  onTime?: number
   wrong: number
   missed: number
   target: number
@@ -172,6 +173,23 @@ export interface DailyChecklist {
   song: boolean
 }
 
+export interface LessonAttempt {
+  lessonId: string
+  variant?: number
+  at: string
+  correct: number
+  total: number
+  passed: boolean
+  assisted: boolean
+}
+
+export interface AudioPreferences {
+  volume: number
+  room: number
+  touch: 'soft' | 'balanced' | 'firm'
+  keyNoise: boolean
+}
+
 export interface UserProgress {
   version: 2
   goal: 5 | 15 | 30
@@ -179,6 +197,8 @@ export interface UserProgress {
   transfers: { correct: number; total: number; at: string }[]
   dailySeconds: Record<string, number>
   completedLessonIds: string[]
+  lessonAttempts: LessonAttempt[]
+  audio: AudioPreferences
   songStats: Record<string, SongProgress>
   dailyMinutesByDate: Record<string, number>
   dailyChecklistByDate: Record<string, DailyChecklist>

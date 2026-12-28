@@ -9,6 +9,7 @@ import {
   parseProgress,
   recentDays,
   recordSong,
+  recordLesson,
   saveProgress,
 } from '../src/lib/storage.ts'
 import { makePlan, retryPreset, weakSpots } from '../src/lib/plan.ts'
@@ -149,6 +150,40 @@ test('an unreadable current save is retained and valid legacy data remains recov
   assert.equal(saveProgress(migrated), true)
   assert.equal(data.get(currentKey + '_unreadable'), '{broken')
   assert.deepEqual(loadProgress(), migrated)
+})
+
+test('many retries preserve the oldest and newest daily assessment, variant and sound settings', () => {
+  let p = createDefaultProgress()
+  p.audio = { volume: 0, room: 55, touch: 'firm', keyNoise: false }
+  for (let i = 0; i < 65; i++) {
+    const date = new Date(2026, 0, i === 0 ? 1 : 2, 13, 0, i)
+    p = recordLesson(p, {
+      at: date.toISOString(),
+      lessonId: 's0-l3',
+      variant: i,
+      assisted: i === 1,
+      passed: true,
+      correct: 8,
+      total: 8,
+    })
+  }
+  const restored = parseProgress(JSON.stringify(p))
+  assert.deepEqual(restored, p)
+  assert.deepEqual(
+    restored.lessonAttempts.slice(-2).map((a) => a.variant),
+    [1, 0]
+  )
+  assert.equal(restored.lessonAttempts[0].variant, 64)
+  assert.equal(restored.lessonAttempts.length, 32)
+  assert.equal(getStreakDays(mark(createDefaultProgress(), 'lesson', day), new Date(2026, 0, 1)), 1)
+})
+
+test('practising a short passage 120 times keeps the earlier whole piece available for comparison', () => {
+  const earlier = take({ mode: 'playalong', fullSong: true, target: 30, correct: 30, end: 8, onTime: 28 })
+  let p = recordSong(createDefaultProgress(), earlier)
+  for (let i = 0; i < 120; i++) p = recordSong(p, take({ at: '2026-01-02T04:00:00Z' }))
+  assert.equal(p.history.length, 101)
+  assert.deepEqual(parseProgress(JSON.stringify(p)).history.at(-1), earlier)
 })
 
 test('storage failures return a fresh profile and an explicit save failure', (t) => {
