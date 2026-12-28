@@ -27,6 +27,12 @@ jobs:
           node-version: 24
           cache: npm
 
+      # node-web-audio-api links to the system audio libraries even for offline renders.
+      - name: Install Linux audio dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev libasound2-dev libdbus-1-dev
+
       - name: Install dependencies
         run: npm ci
 

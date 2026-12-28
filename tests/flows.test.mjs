@@ -32,7 +32,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const { createRoot } = await import('react-dom/client')
 const vite = await createServer({
   logLevel: 'error',
-  server: { middlewareMode: true, watch: null, hmr: false },
+  server: { middlewareMode: true, watch: null, hmr: false, ws: false },
   optimizeDeps: { noDiscovery: true },
 })
 const { App } = await vite.ssrLoadModule('/src/App.tsx')

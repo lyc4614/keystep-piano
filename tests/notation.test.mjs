@@ -168,7 +168,7 @@ test('rendered pure scores and compact cards never print answer labels, chord sy
   const { renderToStaticMarkup } = await import('react-dom/server')
   const vite = await createServer({
     logLevel: 'error',
-    server: { middlewareMode: true, watch: null, hmr: false },
+    server: { middlewareMode: true, watch: null, hmr: false, ws: false },
     optimizeDeps: { noDiscovery: true },
   })
   t.after(async () => vite.close())
