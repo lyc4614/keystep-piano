@@ -115,6 +115,18 @@ export class CloudProgress {
     this.save({ ...this.state, value })
   }
 
+  mergeBackup(backup: UserProgress) {
+    this.read()
+    if (this.status !== '已同步' || this.dirty) return '请在同步完成后重新选择备份。'
+    const merged = mergeProgress(this.value, backup)
+    // Leave room for the write envelope and subsequent practice below the
+    // Worker's 1.5 MB request limit. Reject before mutating local storage.
+    if (new TextEncoder().encode(JSON.stringify(merged)).byteLength > 1_400_000) {
+      return '合并后记录超过 1.4 MB，未改动当前进度。请保留原备份。'
+    }
+    this.edit(merged)
+  }
+
   private async request(url: string, init: RequestInit = {}) {
     const response = await this.send(url, {
       credentials: 'same-origin',

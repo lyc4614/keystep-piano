@@ -212,6 +212,47 @@ test('an edit during a background refresh clears the synced indicator immediatel
   assert.equal(b.value.theme, 'night')
 })
 
+test('a rejected oversized backup leaves the account ready for the next practice', async (t) => {
+  const { device } = server(t)
+  const client = new CloudProgress(storage(), await device())
+  await client.sync()
+  const large = createDefaultProgress()
+  large.songStats['ode-to-joy'] = {
+    sessions: 1,
+    bestAccuracy: 99,
+    lastPlayedAt: '琴'.repeat(510000),
+    mastered: false,
+  }
+  assert.match(client.mergeBackup(large), /超过/)
+  assert.equal(client.dirty, false)
+  assert.deepEqual(client.value.songStats, {})
+  assert.equal(client.mergeBackup(addTime(createDefaultProgress(), 20, day)), undefined)
+  await client.sync()
+  const other = new CloudProgress(storage(), await device())
+  await other.sync()
+  assert.equal(other.value.dailySeconds[day], 20)
+})
+
+test('stale entry filenames during deployment resolve to the current JS or CSS only', async (t) => {
+  const { env, request } = server(t)
+  env.ASSETS.fetch = (input) => {
+    const path = new URL(input.url ?? input).pathname
+    if (path === '/')
+      return new Response(
+        '<link href="./assets/index-fresh.css"><script src="./assets/index-fresh.js"></script>'
+      )
+    return new Response(null, { status: 404 })
+  }
+  for (const ext of ['js', 'css']) {
+    const stale = await request('/assets/index-old.' + ext)
+    assert.equal(stale.status, 302)
+    assert.equal(stale.headers.get('location'), '/assets/index-fresh.' + ext)
+    assert.equal((await request('/assets/index-fresh.' + ext)).status, 404)
+  }
+  assert.equal((await request('/assets/missing.js')).status, 404)
+  assert.equal((await request('/grand/60-10.mp3')).status, 404)
+})
+
 test('backups merge idempotently with best scores and distinct practice dates', () => {
   const p = addTime(createDefaultProgress(), 28, day)
   p.transfers = [{ at: day + 'T11:00:00Z', correct: 7, total: 8 }]

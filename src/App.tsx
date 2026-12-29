@@ -18,7 +18,6 @@ import {
 } from './lib/storage'
 import { clock } from './lib/plan'
 import { CloudProgress, CLOUD_KEY } from './lib/cloudProgress'
-import { mergeProgress } from './lib/mergeProgress'
 import { SyncControl } from './components/SyncControl'
 import { DashboardView } from './components/DashboardView'
 import { RoadmapView } from './components/RoadmapView'
@@ -52,6 +51,8 @@ export function App() {
     [cloud]
   )
   const [activeTab, setTab] = useState<AppTab>('dashboard')
+  // A remote song selection must not remount the player mid-performance.
+  const [studioSong, setStudioSong] = useState(progress.activeSongId)
   const [lesson, setLesson] = useState<string | null>(null)
   const [startInLab, setStartInLab] = useState(false)
   const [drill, setDrill] = useState<DrillTab>('sight')
@@ -202,6 +203,7 @@ export function App() {
     window.scrollTo(0, 0)
   }
   function openSong(id: string, next?: PracticePreset) {
+    setStudioSong(id)
     setPreset(next)
     setProgress((p) => ({ ...p, activeSongId: id }))
     navigate('studio')
@@ -216,9 +218,12 @@ export function App() {
     navigate('roadmap')
   }
   function restore(p: UserProgress) {
+    if (cloud) {
+      const error = cloud.mergeBackup(p)
+      if (error) return error
+    } else setProgress(p)
     setRunning(false)
     setElapsed(0)
-    setProgress((current) => (cloud ? mergeProgress(current, p) : p))
     setPreset(undefined)
     setLesson(null)
   }
@@ -311,7 +316,10 @@ export function App() {
                   aria-current={activeTab === id ? 'page' : undefined}
                   onClick={() => {
                     if (id === 'roadmap') setLesson(null)
-                    if (id === 'studio' && activeTab !== 'studio') setPreset(undefined)
+                    if (id === 'studio' && activeTab !== 'studio') {
+                      setStudioSong(progress.activeSongId)
+                      setPreset(undefined)
+                    }
                     navigate(id)
                   }}
                 >
@@ -415,10 +423,11 @@ export function App() {
         )}
         {activeTab === 'studio' && (
           <PracticeStudio
-            key={progress.activeSongId}
-            song={getSongById(progress.activeSongId)}
+            key={studioSong}
+            song={getSongById(studioSong)}
             preset={preset}
             onSelectSong={(id) => {
+              setStudioSong(id)
               setPreset(undefined)
               setProgress((p) => ({ ...p, activeSongId: id }))
             }}

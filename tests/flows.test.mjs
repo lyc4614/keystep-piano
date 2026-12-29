@@ -97,6 +97,24 @@ test('wrong final note creates a review task, clean retry resolves it, first rea
   assert.equal(profile().songStats['ode-to-joy'].mastered, false)
 })
 
+test('an incoming song change leaves the current take intact until the next studio visit', async (t) => {
+  await mount(t)
+  await click('试弹前两小节')
+  await play('eert')
+  const key = 'keystep_piano_progress_v2'
+  const newValue = JSON.stringify({ ...profile(), activeSongId: 'morning-breeze' })
+  localStorage.setItem(key, newValue)
+  await act(async () => window.dispatchEvent(new win.StorageEvent('storage', { key, newValue })))
+  const selected = () => document.querySelector('select[aria-label="切换练习曲目"]').value
+  assert.equal(selected(), 'ode-to-joy')
+  await play('trew')
+  assert.equal(profile().history[0].accuracy, 100)
+  assert.equal(profile().history[0].songId, 'ode-to-joy')
+  await click('今日练琴')
+  await click('跟弹练习')
+  assert.equal(selected(), 'morning-breeze')
+})
+
 test('classroom accepts physical keys and routes into the correct lesson', async (t) => {
   await mount(t)
   await click('学习路线')

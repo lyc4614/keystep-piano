@@ -98,7 +98,16 @@ async function route(request, env) {
   const { pathname } = url
   const get = request.method === 'GET'
   if (get && (/^\/(assets|grand)\//.test(pathname) || ['/favicon.svg', '/account.js'].includes(pathname))) {
-    return env.ASSETS.fetch(request)
+    const asset = await env.ASSETS.fetch(request)
+    // During a rollout an older HTML response may reach the browser just
+    // before its hashed entry file disappears. Resolve only Vite entry files.
+    if (asset.status !== 404 || !/^\/assets\/index-[\w-]+\.(js|css)$/.test(pathname)) return asset
+    const index = await env.ASSETS.fetch(new URL('/', url).href)
+    if (!index.ok) return asset
+    const files = (await index.text()).match(/\/assets\/index-[\w-]+\.(?:css|js)/g) ?? []
+    const current = files.find((file) => file.endsWith(pathname.endsWith('.js') ? '.js' : '.css'))
+    if (!current || current === pathname) return asset
+    return reply(302, null, { Location: current })
   }
   if (!get && request.headers.get('origin') !== url.origin) return reply(403)
   const record = /^([a-f0-9]{32}):([a-f0-9]{64})$/.exec(env.PIANO_ACCOUNT || '')

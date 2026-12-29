@@ -47,7 +47,7 @@ interface Props {
   onOpenLesson: (id: string | null, assessment?: boolean) => void
   onOpenDrill: (id: DrillTab) => void
   onLibrary: () => void
-  onRestore: (p: UserProgress) => void
+  onRestore: (p: UserProgress) => string | undefined
   onReset: () => void
 }
 
@@ -68,8 +68,8 @@ function Records({ progress: p, onReset, onRestore, cloudStatus }: Props) {
               : '用这份备份替换当前记录？')
         )
       ) {
-        onRestore(data)
-        setNotice(cloudStatus ? '已合并备份' : '已恢复学习记录')
+        const error = onRestore(data)
+        setNotice(error ?? (cloudStatus ? '已合并备份' : '已恢复学习记录'))
       }
     } catch {
       setNotice('文件无效，请选择拾键导出的 JSON 备份。原记录未改动。')
