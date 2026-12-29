@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from 'react'
 import { AudioLines, Cable, CircleGauge, LibraryBig, Moon, Piano, Sun, BookOpen, House } from 'lucide-react'
 import type { AppTab, DrillTab, PracticePreset, PracticeSession, UserProgress } from './types/music'
 import { getSongById } from './data/repertoire'
@@ -17,6 +17,9 @@ import {
   PROGRESS_KEY,
 } from './lib/storage'
 import { clock } from './lib/plan'
+import { CloudProgress, CLOUD_KEY } from './lib/cloudProgress'
+import { mergeProgress } from './lib/mergeProgress'
+import { SyncControl } from './components/SyncControl'
 import { DashboardView } from './components/DashboardView'
 import { RoadmapView } from './components/RoadmapView'
 import { PracticeStudio } from './components/PracticeStudio'
@@ -35,7 +38,19 @@ const nav = [
 ] as const
 
 export function App() {
-  const [progress, setProgress] = useState(loadProgress)
+  const [cloud] = useState(() =>
+    document.querySelector('meta[name="keystep-cloud"]') ? new CloudProgress() : null
+  )
+  const [progress, setLocal] = useState(() => cloud?.value ?? loadProgress())
+  const [cloudStatus, setCloudStatus] = useState(cloud?.status)
+  const [syncOpen, setSyncOpen] = useState(false)
+  const setProgress = useCallback(
+    (change: SetStateAction<UserProgress>) => {
+      if (cloud) cloud.edit(change)
+      else setLocal(change)
+    },
+    [cloud]
+  )
   const [activeTab, setTab] = useState<AppTab>('dashboard')
   const [lesson, setLesson] = useState<string | null>(null)
   const [startInLab, setStartInLab] = useState(false)
@@ -68,11 +83,57 @@ export function App() {
     pianoAudio.configure(progress.audio)
   }, [progress.audio])
   useEffect(() => {
+    if (cloud) return
     const success = synced.current === progress || saveProgress(progress)
     if (success !== saved) queueMicrotask(() => setSaved(success))
-  }, [progress, saved])
+  }, [progress, saved, cloud])
 
   useEffect(() => {
+    if (!cloud) return
+    let timer: number | undefined
+    const sync = () => {
+      window.clearTimeout(timer)
+      timer = undefined
+      if (cloud.status !== '重新登录') void cloud.sync()
+    }
+    const changed = (e: StorageEvent) => {
+      if (e.key === CLOUD_KEY) cloud.read()
+      if (e.key === 'keystep_logout') window.location.reload()
+    }
+    const visible = () => {
+      if (!document.hidden || cloud.dirty) sync()
+    }
+    const tick = window.setInterval(() => {
+      if (!document.hidden) sync()
+    }, 30000)
+    const unsubscribe = cloud.subscribe((anotherTab) => {
+      if (anotherTab) setRunning(false)
+      setLocal(cloud.value)
+      setSaved(cloud.saved)
+      setCloudStatus(cloud.status)
+      if (cloud.status === '待同步' && timer === undefined) {
+        const delay = cloud.checkedAt && Date.now() - cloud.checkedAt < 3000 ? 4000 : 1200
+        timer = window.setTimeout(sync, delay)
+      }
+    })
+    window.addEventListener('online', sync)
+    window.addEventListener('focus', sync)
+    window.addEventListener('storage', changed)
+    document.addEventListener('visibilitychange', visible)
+    sync()
+    return () => {
+      unsubscribe()
+      window.clearInterval(tick)
+      window.clearTimeout(timer)
+      window.removeEventListener('online', sync)
+      window.removeEventListener('focus', sync)
+      window.removeEventListener('storage', changed)
+      document.removeEventListener('visibilitychange', visible)
+    }
+  }, [cloud])
+
+  useEffect(() => {
+    if (cloud) return
     // Stop this tab's clock before it can overwrite a newer save in another tab.
     const sync = (event: StorageEvent) => {
       if (event.key !== PROGRESS_KEY || !event.newValue) return
@@ -88,7 +149,7 @@ export function App() {
     }
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
-  }, [])
+  }, [cloud, setProgress])
 
   useEffect(() => {
     void midiManager.probeSilently()
@@ -118,11 +179,11 @@ export function App() {
         setMetronome(false)
         setStand(false)
       }
-      if (midiOpen) e.stopImmediatePropagation()
+      if (midiOpen || syncOpen) e.stopImmediatePropagation()
     }
     window.addEventListener('keydown', dismiss, true)
     return () => window.removeEventListener('keydown', dismiss, true)
-  }, [midiOpen])
+  }, [midiOpen, syncOpen])
   useEffect(() => {
     if (!running) return
     const id = window.setInterval(() => {
@@ -131,7 +192,7 @@ export function App() {
       setProgress((p) => addTime(p, 1))
     }, 1000)
     return () => window.clearInterval(id)
-  }, [running])
+  }, [running, setProgress])
 
   function navigate(tab: AppTab) {
     if (tab !== activeTab) pianoAudio.stopAll()
@@ -157,64 +218,79 @@ export function App() {
   function restore(p: UserProgress) {
     setRunning(false)
     setElapsed(0)
-    setProgress(p)
+    setProgress((current) => (cloud ? mergeProgress(current, p) : p))
     setPreset(undefined)
     setLesson(null)
   }
 
-  const onSession = useCallback((s: PracticeSession, manualSeconds: number) => {
-    const seconds = Math.max(0, s.durationSec - manualSeconds)
-    setProgress((p) => recordSong(p, s, seconds))
-  }, [])
-  const onSight = useCallback((midi: number, correct: boolean, ms: number, streak: number) => {
-    setProgress((p) => {
-      const s = p.sightReadingStats
-      const weight = Math.min(s.total, 20)
-      const c = Math.max(0, (s.mistakeCounts[midi] || 0) + (correct ? -1 : 1))
-      const result = {
-        ...p,
-        sightReadingStats: {
-          total: s.total + 1,
-          correct: s.correct + Number(correct),
-          avgReactionMs: Math.round((s.avgReactionMs * weight + ms) / (weight + 1)),
-          bestStreak: Math.max(streak, s.bestStreak),
-          mistakeCounts: { ...s.mistakeCounts, [midi]: c },
-        },
-      }
-      return mark(result, 'drill')
-    })
-  }, [])
-  const onRhythm = useCallback((id: string, score: number) => {
-    setProgress((p) =>
-      mark(
-        {
+  const onSession = useCallback(
+    (s: PracticeSession, manualSeconds: number) => {
+      const seconds = Math.max(0, s.durationSec - manualSeconds)
+      setProgress((p) => recordSong(p, s, seconds))
+    },
+    [setProgress]
+  )
+  const onSight = useCallback(
+    (midi: number, correct: boolean, ms: number, streak: number) => {
+      setProgress((p) => {
+        const s = p.sightReadingStats
+        const weight = Math.min(s.total, 20)
+        const c = Math.max(0, (s.mistakeCounts[midi] || 0) + (correct ? -1 : 1))
+        const result = {
           ...p,
-          rhythmBestScores: { ...p.rhythmBestScores, [id]: Math.max(p.rhythmBestScores[id] || 0, score) },
-        },
-        'drill'
-      )
-    )
-  }, [])
-  const onChord = useCallback((correct: boolean) => {
-    setProgress((p) =>
-      mark(
-        {
-          ...p,
-          chordQuizStats: {
-            total: p.chordQuizStats.total + 1,
-            correct: p.chordQuizStats.correct + Number(correct),
+          sightReadingStats: {
+            total: s.total + 1,
+            correct: s.correct + Number(correct),
+            avgReactionMs: Math.round((s.avgReactionMs * weight + ms) / (weight + 1)),
+            bestStreak: Math.max(streak, s.bestStreak),
+            mistakeCounts: { ...s.mistakeCounts, [midi]: c },
           },
-        },
-        'drill'
+        }
+        return mark(result, 'drill')
+      })
+    },
+    [setProgress]
+  )
+  const onRhythm = useCallback(
+    (id: string, score: number) => {
+      setProgress((p) =>
+        mark(
+          {
+            ...p,
+            rhythmBestScores: { ...p.rhythmBestScores, [id]: Math.max(p.rhythmBestScores[id] || 0, score) },
+          },
+          'drill'
+        )
       )
-    )
-  }, [])
-  const onTransfer = useCallback((correct: number, total: number) => {
-    const at = new Date().toISOString()
-    setProgress((p) =>
-      mark({ ...p, transfers: [{ correct, total, at }, ...p.transfers].slice(0, 1000) }, 'drill')
-    )
-  }, [])
+    },
+    [setProgress]
+  )
+  const onChord = useCallback(
+    (correct: boolean) => {
+      setProgress((p) =>
+        mark(
+          {
+            ...p,
+            chordQuizStats: {
+              total: p.chordQuizStats.total + 1,
+              correct: p.chordQuizStats.correct + Number(correct),
+            },
+          },
+          'drill'
+        )
+      )
+    },
+    [setProgress]
+  )
+  const onTransfer = useCallback(
+    (correct: number, total: number) => {
+      const at = new Date().toISOString()
+      setProgress((p) =>
+        mark({ ...p, transfers: [{ correct, total, at }, ...p.transfers].slice(0, 1000) }, 'drill')
+      )
+    },
+    [setProgress]
+  )
   const isStand = activeTab === 'studio' && standMode
   const night = progress.theme === 'night'
   return (
@@ -246,6 +322,18 @@ export function App() {
               ))}
             </nav>
             <div className="ks-tools">
+              <SyncControl
+                cloud={cloud}
+                status={cloudStatus}
+                progress={progress}
+                open={syncOpen}
+                onOpen={() => {
+                  setMetronome(false)
+                  setSyncOpen(true)
+                }}
+                onClose={() => setSyncOpen(false)}
+                onPause={() => setRunning(false)}
+              />
               {running && (
                 <button onClick={() => setRunning(false)} title="暂停计时" className="ks-live">
                   {clock(elapsed)}
@@ -292,6 +380,7 @@ export function App() {
         {activeTab === 'dashboard' && (
           <DashboardView
             progress={progress}
+            cloudStatus={cloudStatus}
             running={running}
             elapsed={elapsed}
             toggleTimer={() => setRunning((v) => !v)}
@@ -341,7 +430,7 @@ export function App() {
             readTimer={readTimer}
             onOpenTransfer={() => openDrill('transfer')}
             midiConnectedCount={devices.length}
-            blocked={midiOpen}
+            blocked={midiOpen || syncOpen}
           />
         )}
         {activeTab === 'drills' && (

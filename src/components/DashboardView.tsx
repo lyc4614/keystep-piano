@@ -24,6 +24,8 @@ import {
 } from 'lucide-react'
 import type { DrillTab, PracticePreset, UserProgress } from '../types/music'
 import { getTodayKey } from '../lib/musicTheory'
+import { exportBackup } from '../lib/backup'
+import type { Status } from '../lib/cloudProgress'
 import { ALL_LESSONS, CURRICULUM } from '../data/curriculum'
 import { REPERTOIRE } from '../data/repertoire'
 import { blankDay, getStreakDays, parseProgress, recentDays } from '../lib/storage'
@@ -35,6 +37,7 @@ import './dashboard.css'
 
 interface Props {
   progress: UserProgress
+  cloudStatus?: Status
   running: boolean
   elapsed: number
   toggleTimer: () => void
@@ -48,28 +51,25 @@ interface Props {
   onReset: () => void
 }
 
-function Records({ progress: p, onReset, onRestore }: Props) {
+function Records({ progress: p, onReset, onRestore, cloudStatus }: Props) {
   const file = useRef<HTMLInputElement>(null)
   const [notice, setNotice] = useState('')
-  function backup() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'keystep-piano-backup-' + getTodayKey() + '.json'
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
   async function restore(f: File) {
     try {
       if (f.size > 3_000_000) throw new Error()
       const data = parseProgress(await f.text())
       if (
         window.confirm(
-          '备份中有 ' + data.completedLessonIds.length + ' 节已完成课程。用这份备份替换当前记录？'
+          '备份中有 ' +
+            data.completedLessonIds.length +
+            ' 节已完成课程。' +
+            (cloudStatus
+              ? '合并到当前账号？同一天练习时长取较大值，合并后会同步到其他设备。'
+              : '用这份备份替换当前记录？')
         )
       ) {
         onRestore(data)
-        setNotice('已恢复学习记录')
+        setNotice(cloudStatus ? '已合并备份' : '已恢复学习记录')
       }
     } catch {
       setNotice('文件无效，请选择拾键导出的 JSON 备份。原记录未改动。')
@@ -77,8 +77,12 @@ function Records({ progress: p, onReset, onRestore }: Props) {
   }
   return (
     <footer className="ks-records">
-      <span role="status">{notice || '学习记录仅保存在此浏览器，换设备前请导出备份。'}</span>
-      <button onClick={backup}>
+      <span role="status">
+        {cloudStatus
+          ? [notice, '云端进度 · ' + cloudStatus].filter(Boolean).join('　')
+          : notice || '学习记录仅保存在此浏览器，换设备前请导出备份。'}
+      </span>
+      <button onClick={() => exportBackup(p)}>
         <Download size={14} />
         导出备份
       </button>
@@ -93,21 +97,27 @@ function Records({ progress: p, onReset, onRestore }: Props) {
           e.target.value = ''
         }}
       />
-      <button onClick={() => file.current?.click()}>
-        <Upload size={14} />
-        恢复备份
-      </button>
       <button
-        onClick={() => {
-          if (window.confirm('清空本浏览器中的学习记录？请先导出备份。')) {
-            onReset()
-            setNotice('已重置进度')
-          }
-        }}
+        disabled={!!cloudStatus && cloudStatus !== '已同步'}
+        title={cloudStatus && cloudStatus !== '已同步' ? '请等当前记录完成同步，再合并备份' : undefined}
+        onClick={() => file.current?.click()}
       >
-        <RotateCcw size={13} />
-        重置
+        <Upload size={14} />
+        {cloudStatus ? '合并备份' : '恢复备份'}
       </button>
+      {!cloudStatus && (
+        <button
+          onClick={() => {
+            if (window.confirm('清空本浏览器中的学习记录？请先导出备份。')) {
+              onReset()
+              setNotice('已重置进度')
+            }
+          }}
+        >
+          <RotateCcw size={13} />
+          重置
+        </button>
+      )}
     </footer>
   )
 }

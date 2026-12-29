@@ -12,6 +12,11 @@ __pycache__/
 dist
 dist-ssr
 *.local
+.env*
+.dev.vars*
+.wrangler/
+wrangler.local.json
+.cloud/
 
 # Editor directories and files
 .vscode/*

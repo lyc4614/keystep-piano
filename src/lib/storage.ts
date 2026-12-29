@@ -184,6 +184,7 @@ export function parseProgress(raw: string): UserProgress {
     result.favoriteSongIds = [...new Set(p.favoriteSongIds.filter((id) => songs.has(id)))]
   if (p.activeSongId && songs.has(p.activeSongId)) result.activeSongId = p.activeSongId
   if (p.theme === 'night') result.theme = p.theme
+  if (p.hideIntroBanner === true) result.hideIntroBanner = true
   if (p.tonePreset === 'bright' || p.tonePreset === 'ep') result.tonePreset = p.tonePreset
   if (p.guideLevel === 'landmark' || p.guideLevel === 'pure') result.guideLevel = p.guideLevel
   if (p.goal === 5 || p.goal === 30) result.goal = p.goal
